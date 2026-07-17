@@ -343,7 +343,7 @@ callbacks → Qt signals (pattern reused from `async_runner.py`).
 - PyInstaller one-folder: `ContosoIncidentReportScraper-v1.0.0.spec` +
   `build_incident_exe_v100.bat` → `dist/ContosoIncidentReportScraper-v1.0.0/`.
   `collect_all` playwright+PySide6; `datas += [("assets","assets")]`; hidden
-  imports `bs4,lxml,keyring.backends.Windows,psutil,openpyxl,vaderSentiment`;
+  imports `keyring.backends.Windows,psutil,openpyxl,vaderSentiment`;
   `console=False`; distinct icon. Uses system Chrome (`channel="chrome"`).
 - New git repo initialized in the tool folder; this spec committed.
 
@@ -374,9 +374,10 @@ callbacks → Qt signals (pattern reused from `async_runner.py`).
 - `.gitignore` excludes `output/`, `state/`, `client_key.json`, venv, caches.
 
 ## 15. Dependencies (`requirements.txt`)
-`playwright>=1.40`, `beautifulsoup4>=4.12`, `lxml>=4.9`, `PySide6>=6.6`,
-`keyring>=24`, `psutil>=5.9`, `openpyxl>=3.1`, `vaderSentiment>=3.3`,
-`pytest>=7.4`. Requires system Chrome (existing) or `playwright install chromium`.
+`playwright>=1.40`, `PySide6>=6.6`, `keyring>=24`, `psutil>=5.9`,
+`openpyxl>=3.1`, `vaderSentiment>=3.3`, `pytest>=7.4`. Requires system Chrome
+(existing) or `playwright install chromium`. (Extraction is Playwright DOM
+evaluation — no BeautifulSoup/lxml needed.)
 
 ## 16. Risks / Open Items
 - Turnaround coverage is thin until forward-tracking accumulates (accepted).
