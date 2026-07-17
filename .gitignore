@@ -1,0 +1,25 @@
+# Outputs & runtime state (may contain internal/customer data — never commit)
+output/
+**/state/
+client_key.json
+
+# Secrets never belong in git
+*.pem
+*.key
+.env
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Build artifacts
+build/
+build_*/
+dist/
+
+# Playwright / tooling logs
+.playwright-mcp/
+*.log
