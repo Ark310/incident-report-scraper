@@ -134,7 +134,7 @@ git commit -m "feat: scaffold incident_scraper package, venv, pytest"
   - `parse_date(raw: str | None) -> str | None` — `"06/24/2026"` → `"2026-06-24"`; junk/empty → `None`.
   - `clean(raw: str | None) -> str` — collapse whitespace, strip; `None` → `""`.
   - `blank_if_placeholder(raw: str | None) -> str | None` — `""`/`"Select …"` → `None`, else cleaned.
-  - `content_hash(record: dict) -> str` — stable `"sha256:<hex>"` over the record's meaningful fields, ignoring volatile keys (`scraped_at`, `first_seen`, `last_seen`, `last_changed`, `observed_closed_at`, `content_hash`, `sentiment`).
+  - `content_hash(record: dict) -> str` — stable `"sha256:<hex>"` over the record's meaningful fields, ignoring volatile keys (`scraped_at`, `first_seen`, `last_seen`, `last_changed`, `observed_closed_at`, `content_hash`, `sentiment`) **and any `_`-prefixed internal keys** (e.g. `_run_date`).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -160,9 +160,12 @@ def test_blank_if_placeholder():
     assert blank_if_placeholder("CSQA") == "CSQA"
 
 def test_content_hash_ignores_volatile_and_is_stable():
-    a = {"incident_id": "837", "status": "Closed", "scraped_at": "2026-07-17T10:00:00"}
-    b = {"incident_id": "837", "status": "Closed", "scraped_at": "2026-07-18T23:00:00"}
-    assert content_hash(a) == content_hash(b)
+    a = {"incident_id": "837", "status": "Closed",
+         "scraped_at": "2026-07-17T10:00:00", "_run_date": "2026-07-17"}
+    b = {"incident_id": "837", "status": "Closed",
+         "scraped_at": "2026-07-18T23:00:00", "_run_date": "2026-07-18"}
+    clean = {"incident_id": "837", "status": "Closed"}
+    assert content_hash(a) == content_hash(b) == content_hash(clean)
 
 def test_content_hash_changes_on_meaningful_field():
     a = {"incident_id": "837", "status": "Closed"}
@@ -214,7 +217,8 @@ def parse_date(raw: str | None) -> str | None:
     return None
 
 def content_hash(record: dict) -> str:
-    meaningful = {k: v for k, v in record.items() if k not in _VOLATILE}
+    meaningful = {k: v for k, v in record.items()
+                  if k not in _VOLATILE and not k.startswith("_")}
     blob = json.dumps(meaningful, sort_keys=True, ensure_ascii=False, default=str)
     digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()
     return f"sha256:{digest}"
@@ -1115,6 +1119,7 @@ def test_observed_closed_at_set_on_close(tmp_path):
     s = IncidentStore(tmp_path); s.load()
     s.upsert(rec(status="Review"), "2026-07-17")
     s.upsert(rec(status="Closed"), "2026-07-20")
+    s.flush()
     state = json.loads((tmp_path / "state" / "scraped_incidents.json").read_text(encoding="utf-8"))
     assert state["837"]["observed_closed_at"] == "2026-07-20"
 
@@ -1204,7 +1209,7 @@ class IncidentStore:
 
     def upsert(self, record: dict, run_date: str) -> str:
         iid = str(record["incident_id"])
-        status = classification = self.classify(record)
+        classification = self.classify(record)
         record = dict(record)
         record["_run_date"] = run_date
         if classification == "updated":

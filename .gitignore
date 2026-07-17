@@ -23,3 +23,6 @@ dist/
 # Playwright / tooling logs
 .playwright-mcp/
 *.log
+
+# Superpowers SDD scratch (progress ledger, diffs)
+.superpowers/
