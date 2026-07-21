@@ -16,7 +16,7 @@ hiddenimports += [
 ]
 
 a = Analysis(
-    ["incident_scraper/app.py"],
+    ["run_app.py"],   # top-level entry: absolute import keeps package context (frozen __main__)
     pathex=["."],
     binaries=binaries, datas=datas, hiddenimports=hiddenimports,
     hookspath=[], runtime_hooks=[],
