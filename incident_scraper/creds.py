@@ -23,13 +23,10 @@ def _read_settings(path: Path) -> dict:
         return {}
 
 def load_credentials(settings_path: str | None = None) -> tuple[str, str, str]:
-    data = {}
-    if settings_path and Path(settings_path).exists():
-        data = _read_settings(Path(settings_path))
-    if not data.get("username") and KB_SETTINGS.exists():
-        data = _read_settings(KB_SETTINGS)
-    base = (data.get("portal_url") or DEFAULT_BASE).rstrip("/")
-    username = data.get("username")
+    local = _read_settings(Path(settings_path)) if settings_path and Path(settings_path).exists() else {}
+    kb = _read_settings(KB_SETTINGS) if KB_SETTINGS.exists() else {}
+    base = (local.get("portal_url") or kb.get("portal_url") or DEFAULT_BASE).rstrip("/")
+    username = local.get("username") or kb.get("username")
     if not username:
         raise RuntimeError("No portal username found; configure credentials first.")
     password = keyring.get_password(KEYRING_SERVICE, username)

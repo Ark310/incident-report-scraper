@@ -1,0 +1,71 @@
+"""QThread-friendly worker bridging the async scrape + report build to Qt signals."""
+from __future__ import annotations
+import asyncio
+import logging
+from datetime import date
+from PySide6.QtCore import QObject, Signal, Slot
+
+from ..run import scrape
+from ..report_build import build_report
+
+log = logging.getLogger("incident_scraper")
+
+class _EmitHandler(logging.Handler):
+    def __init__(self, emit_callable):
+        super().__init__()
+        self._emit = emit_callable
+    def emit(self, record):
+        try:
+            self._emit(self.format(record))
+        except Exception:
+            pass
+
+def install_log_bridge(emit_callable) -> logging.Handler:
+    """Attach a handler forwarding incident_scraper log lines to emit_callable.
+    Returns the handler so the caller can remove it later."""
+    handler = _EmitHandler(emit_callable)
+    handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+    lg = logging.getLogger("incident_scraper")
+    lg.setLevel(logging.INFO)
+    lg.addHandler(handler)
+    return handler
+
+class ReportWorker(QObject):
+    progress = Signal(int, int)     # done, total
+    message = Signal(str)
+    finished = Signal(dict)         # summary + report paths
+    failed = Signal(str)
+
+    def __init__(self, output_dir, run_date=None, workers=4,
+                 do_report=True, do_scrape=True, pseudonymize=False, version="1.0.0"):
+        super().__init__()
+        self.output_dir = output_dir
+        self.run_date = run_date or date.today().isoformat()
+        self.workers = workers
+        self.do_report = do_report
+        self.do_scrape = do_scrape
+        self.pseudonymize = pseudonymize
+        self.version = version
+
+    @Slot()
+    def run(self):
+        handler = install_log_bridge(self.message.emit)
+        try:
+            result = {"summary": None}
+            if self.do_scrape:
+                self.message.emit("Starting scrape…")
+                result["summary"] = asyncio.run(scrape(
+                    self.output_dir, self.run_date, workers=self.workers,
+                    on_progress=lambda d, t: self.progress.emit(d, t)))
+            if self.do_report:
+                self.message.emit("Building report…")
+                result["report"] = build_report(
+                    self.output_dir, generated_at=self.run_date, version=self.version,
+                    pseudonymize=self.pseudonymize)
+            self.message.emit("Done.")
+            self.finished.emit(result)
+        except Exception as exc:
+            log.removeHandler(handler)
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+            return
+        log.removeHandler(handler)

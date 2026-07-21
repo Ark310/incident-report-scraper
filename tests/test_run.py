@@ -46,6 +46,19 @@ async def test_empty_parse_is_failed_not_stored(tmp_path):
     assert summary["new"] == 0
     assert not (tmp_path / "data" / "incident_1.json").exists()
 
+async def test_scrape_reports_progress(tmp_path):
+    rows = [{"incident_id": "1", "created_on": "07/01/2026"},
+            {"incident_id": "2", "created_on": "07/02/2026"}]
+    details = {"1": {"fields": {}, "dropdowns": {"Incident Status": "Closed"},
+                     "textareas": {}, "faults": [], "title": "t"},
+               "2": {"fields": {}, "dropdowns": {"Incident Status": "New"},
+                     "textareas": {}, "faults": [], "title": "t"}}
+    seen = []
+    await scrape(tmp_path, "2026-07-17", portal_ops=FakeOps(rows, details),
+                 on_progress=lambda done, total: seen.append((done, total)))
+    assert seen[-1] == (2, 2)          # final progress reaches total
+    assert all(t == 2 for _, t in seen)
+
 def test_main_returns_2_on_credentials_error(monkeypatch):
     import incident_scraper.run as run
     def boom(*_a, **_k):

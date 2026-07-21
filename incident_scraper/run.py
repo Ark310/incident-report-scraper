@@ -68,7 +68,7 @@ class _LiveOps:
 
 
 async def scrape(output_dir, run_date, *, workers=4,
-                 portal_ops=None, creds_loader=None) -> dict:
+                 portal_ops=None, creds_loader=None, on_progress=None) -> dict:
     creds_loader = creds_loader or load_credentials
     ops = portal_ops
     own = False
@@ -85,6 +85,7 @@ async def scrape(output_dir, run_date, *, workers=4,
         summary["discovered"] = len(rows)
         row_by_id = {r["incident_id"]: r for r in rows}
         sem = asyncio.Semaphore(max(1, workers))
+        done = 0
 
         async def work(iid):
             async with sem:
@@ -105,8 +106,14 @@ async def scrape(output_dir, run_date, *, workers=4,
             if rec is None:
                 summary["failed"] += 1
                 summary["failed_ids"].append(iid)
+                done += 1
+                if on_progress:
+                    on_progress(done, summary["discovered"])
                 continue
             summary[store.upsert(rec, run_date)] += 1
+            done += 1
+            if on_progress:
+                on_progress(done, summary["discovered"])
     finally:
         store.flush()
         if own:
