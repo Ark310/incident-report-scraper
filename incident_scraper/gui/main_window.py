@@ -114,7 +114,10 @@ class MainWindow(QMainWindow):
             workers=int(self.cfg.get("workers", 4)),
             do_report=do_report, do_scrape=do_scrape,
             pseudonymize=bool(self.cfg.get("pseudonymize")),
-            version=incident_scraper.APP_VERSION)
+            version=incident_scraper.APP_VERSION,
+            weights=self.cfg.get("effort_weights"),
+            reason_weights=self.cfg.get("reason_weights"),
+            sentiment_weights=self.cfg.get("sentiment_weights"))
         # "Build report only" (do_scrape=False) rebuilds the report from the existing
         # store without re-scraping the portal; "Run scrape + report" does both.
         self._worker.moveToThread(self._thread)

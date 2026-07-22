@@ -28,3 +28,20 @@ def test_password_only_to_keyring_never_config(qapp, tmp_path, monkeypatch):
     written = json.loads((tmp_path / "cfg.json").read_text("utf-8"))
     assert "password" not in written and "s3cret-value" not in json.dumps(written)
     assert saved.get("pw") == "s3cret-value" and saved.get("user") == "abc"
+
+@pytest.mark.gui
+def test_weight_widgets_roundtrip(qapp):
+    from incident_scraper.gui.settings_dialog import SettingsDialog
+    cfg = {"portal_url": "https://x", "username": "abc", "output_dir": "output",
+           "workers": 4, "pseudonymize": False,
+           "effort_weights": {"quality": 0.45, "volume": 0.25, "recurrence": 0.30},
+           "reason_weights": {"Negligence": 3.0},
+           "sentiment_weights": {"description": 0.25, "initial_review": 0.20,
+                                 "resolution": 0.45, "comments": 0.10}}
+    dlg = SettingsDialog(cfg)
+    dlg.effort_spins["quality"].setValue(0.90)
+    dlg.sentiment_spins["resolution"].setValue(0.80)
+    vals = dlg.values()
+    assert vals["effort_weights"]["quality"] == 0.90
+    assert vals["sentiment_weights"]["resolution"] == 0.80
+    assert vals["reason_weights"]["Negligence"] == 3.0     # from the reason table

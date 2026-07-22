@@ -1,4 +1,3 @@
-import json
 from incident_scraper.run import scrape
 
 class FakeOps:
@@ -32,8 +31,6 @@ async def test_scrape_detects_update_second_run(tmp_path):
                       "textareas": {}, "faults": [], "title": "t"}}
     summary = await scrape(tmp_path, "2026-07-18", portal_ops=FakeOps(rows, d_closed))
     assert summary["updated"] == 1
-    state = json.loads((tmp_path / "state" / "scraped_incidents.json").read_text("utf-8"))
-    assert state["1"]["observed_closed_at"] == "2026-07-18"
 
 async def test_empty_parse_is_failed_not_stored(tmp_path):
     """A detail page that didn't render (no detail-only fields) must be counted as

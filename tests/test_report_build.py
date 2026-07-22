@@ -8,7 +8,7 @@ def test_build_report_writes_both(tmp_path):
     import shutil
     out = tmp_path / "out"
     shutil.copytree(STORE, out)
-    res = build_report(out, generated_at="2026-07-20 10:00", version="1.0.0")
+    res = build_report(out, generated_at="2026-07-20 10:00", version="1.0.0", today="2026-07-20")
     assert Path(res["xlsx"]).exists()
     assert Path(res["html"]).exists()
     assert res["total"] == 2
@@ -19,7 +19,7 @@ def test_build_report_pseudonymized(tmp_path):
     import shutil, json
     out = tmp_path / "out"
     shutil.copytree(STORE, out)
-    res = build_report(out, generated_at="2026-07-20 10:00", pseudonymize=True)
+    res = build_report(out, generated_at="2026-07-20 10:00", pseudonymize=True, today="2026-07-20")
     html = Path(res["html"]).read_text("utf-8")
     assert "Sample Client A" not in html          # real client name replaced
     assert "Client-0" in html
@@ -48,7 +48,7 @@ def test_pseudonymize_scrubs_change_log_in_both_outputs(tmp_path):
         "incident_id": "1", "field": "title", "old": "T - Sample Client A - x",
         "new": "T2 - Sample Client A - y", "detected_at": "2026-01-02"}) + "\n",
         encoding="utf-8")
-    res = build_report(out, generated_at="2026-07-20 10:00", pseudonymize=True)
+    res = build_report(out, generated_at="2026-07-20 10:00", pseudonymize=True, today="2026-07-20")
     html = Path(res["html"]).read_text("utf-8")
     wb = load_workbook(res["xlsx"])
     changelog = " ".join(str(c.value) for row in wb["Change Log"].iter_rows()
@@ -56,3 +56,13 @@ def test_pseudonymize_scrubs_change_log_in_both_outputs(tmp_path):
     assert "Sample Client A" not in html
     assert "Sample Client A" not in changelog
     assert "Client-001" in changelog
+
+def test_build_report_replaces_stale_outputs(tmp_path):
+    import shutil
+    out = tmp_path / "out"
+    shutil.copytree(STORE, out)
+    (out / "incidents.xlsx").write_text("STALE", encoding="utf-8")
+    (out / "report.html").write_text("STALE", encoding="utf-8")
+    res = build_report(out, generated_at="2026-07-20 10:00", today="2026-07-20")
+    assert "STALE" not in Path(res["html"]).read_text("utf-8")
+    assert Path(res["xlsx"]).stat().st_size > 100     # real workbook, not the stub

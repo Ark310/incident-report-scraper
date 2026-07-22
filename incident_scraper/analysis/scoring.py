@@ -1,9 +1,8 @@
 """Leaderboards + a transparent effort composite score."""
 from __future__ import annotations
 from collections import Counter, defaultdict
-from .aggregate import turnaround_days
 
-_DEFAULT_WEIGHTS = {"quality": 0.35, "turnaround": 0.20, "volume": 0.20, "recurrence": 0.25}
+_DEFAULT_WEIGHTS = {"quality": 0.45, "volume": 0.25, "recurrence": 0.30}
 _DEFAULT_REASON_WEIGHTS = {"Negligence": 3.0}
 
 def count_by(records, key) -> list[tuple[str, int]]:
@@ -18,6 +17,18 @@ def creators(records): return count_by(records, "created_by")
 def discoverers(records): return count_by(records, "discovered_by")
 def category_mix(records): return count_by(records, "category")
 def severity_mix(records): return count_by(records, "severity")
+
+def reason_mix(records) -> list[tuple[str, int]]:
+    """Most common fault reasons across all incident fault rows."""
+    c = Counter()
+    for r in records:
+        for fd in (r.get("fault_details") or []):
+            if fd.get("reason"):
+                c[fd["reason"]] += 1
+    return c.most_common()
+
+def client_mix(records) -> list[tuple[str, int]]:
+    return count_by(records, "client_name")
 
 def _resolver_name(r) -> str | None:
     return r.get("assigned_to") or r.get("updated_by")
@@ -60,7 +71,7 @@ def _normalize(d: dict[str, float]) -> dict[str, float]:
 
 def effort_scores(records, weights=None) -> list[dict]:
     w = {**_DEFAULT_WEIGHTS, **(weights or {})}
-    quality, speed, volume, recurrence = {}, {}, {}, {}
+    quality, volume, recurrence = {}, {}, {}
     fault_by_person = defaultdict(int)
     for r in records:
         for fd in (r.get("fault_details") or []):
@@ -73,16 +84,12 @@ def effort_scores(records, weights=None) -> list[dict]:
         qual = min(len(res) / 300.0, 1.0) * (1 + max((r.get("sentiment") or {}).get("resolution", 0.0), 0))
         quality[p] = quality.get(p, 0.0) + qual
         volume[p] = volume.get(p, 0.0) + 1
-        t = turnaround_days(r)
-        if t is not None:
-            speed.setdefault(p, []).append(t)
         recurrence[p] = -float(fault_by_person.get(p, 0))   # fewer faults -> higher
     if not volume:
         return []
-    speed_avg = {p: -(sum(v) / len(v)) for p, v in speed.items()}  # faster (smaller days) -> higher
-    comp = {"quality": _normalize(quality), "turnaround": _normalize(speed_avg),
-            "volume": _normalize(volume), "recurrence": _normalize(recurrence)}
-    active = {c: w[c] for c in comp if comp[c]}
+    comp = {"quality": _normalize(quality), "volume": _normalize(volume),
+            "recurrence": _normalize(recurrence)}
+    active = {c: w[c] for c in comp if comp[c] and w.get(c)}
     wsum = sum(active.values()) or 1.0
     out = []
     for p in volume:

@@ -9,6 +9,10 @@ _DEFAULTS = {
     "output_dir": "output",
     "workers": 4,
     "pseudonymize": False,
+    "effort_weights": {"quality": 0.45, "volume": 0.25, "recurrence": 0.30},
+    "reason_weights": {"Negligence": 3.0},
+    "sentiment_weights": {"description": 0.25, "initial_review": 0.20,
+                          "resolution": 0.45, "comments": 0.10},
 }
 _SECRET_KEYS = {"password", "pass", "secret"}
 

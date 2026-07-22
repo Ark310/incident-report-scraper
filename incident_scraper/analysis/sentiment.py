@@ -17,7 +17,8 @@ def label(score: float) -> str:
         return "negative"
     return "neutral"
 
-def score_incident(rec: dict) -> dict:
+def score_incident(rec: dict, weights: dict | None = None) -> dict:
+    w = {**_WEIGHTS, **(weights or {})}
     comments = " ".join(
         (fd.get("comment") or "") for fd in (rec.get("fault_details") or []))
     texts = {
@@ -27,16 +28,15 @@ def score_incident(rec: dict) -> dict:
         "comments": comments,
     }
     parts = {k: score_text(t) for k, t in texts.items()}
-    # "present" = fields with real (non-whitespace) text — applied consistently to
-    # all four so a blank/whitespace-only field never dilutes the weighted overall.
-    present = {k for k, t in texts.items() if t.strip()}
+    # "present" = fields with real (non-whitespace) text, applied consistently.
+    present = {k for k, t in texts.items() if t.strip() and w.get(k)}
     if present:
-        wsum = sum(_WEIGHTS[k] for k in present)
-        overall = round(sum(parts[k] * _WEIGHTS[k] for k in present) / wsum, 4)
+        wsum = sum(w[k] for k in present)
+        overall = round(sum(parts[k] * w[k] for k in present) / wsum, 4)
     else:
         overall = 0.0
     return {**parts, "overall": overall, "label": label(overall)}
 
-def enrich(records: list[dict]) -> None:
+def enrich(records: list[dict], weights: dict | None = None) -> None:
     for rec in records:
-        rec["sentiment"] = score_incident(rec)
+        rec["sentiment"] = score_incident(rec, weights)

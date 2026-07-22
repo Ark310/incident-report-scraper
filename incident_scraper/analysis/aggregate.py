@@ -1,4 +1,8 @@
-"""Time-based rollups (week/month/year) and turnaround, from ISO date fields."""
+"""Time-based rollups (week/month/year) from the created date.
+
+The portal exposes no close date, so there are no close/turnaround metrics —
+"opened" volume plus sentiment/category mix is what the data supports.
+"""
 from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import date
@@ -11,12 +15,6 @@ def _parse(d: str | None) -> date | None:
         return date(y, m, dd)
     except Exception:
         return None
-
-def turnaround_days(rec: dict) -> int | None:
-    a, b = _parse(rec.get("created_date")), _parse(rec.get("observed_closed_at"))
-    if a and b:
-        return (b - a).days
-    return None
 
 def period_key(date_str: str | None, period: str) -> str | None:
     d = _parse(date_str)
@@ -33,33 +31,22 @@ def period_key(date_str: str | None, period: str) -> str | None:
 
 def period_summary(records: list[dict], period: str) -> list[dict]:
     opened = defaultdict(int)
-    closed = defaultdict(int)
     cats = defaultdict(Counter)
     sent = defaultdict(list)
-    ta = defaultdict(list)
     for r in records:
-        ok = period_key(r.get("created_date"), period)
-        if ok:
-            opened[ok] += 1
-            if r.get("category"):
-                cats[ok][r["category"]] += 1
-            sent[ok].append((r.get("sentiment") or {}).get("overall", 0.0))
-        ck = period_key(r.get("observed_closed_at"), period)
-        if ck:
-            closed[ck] += 1
-            t = turnaround_days(r)
-            if t is not None:
-                ta[ck].append(t)
-    keys = sorted(set(opened) | set(closed))
+        k = period_key(r.get("created_date"), period)
+        if not k:
+            continue
+        opened[k] += 1
+        if r.get("category"):
+            cats[k][r["category"]] += 1
+        sent[k].append((r.get("sentiment") or {}).get("overall", 0.0))
     rows = []
-    for k in keys:
+    for k in sorted(opened):
         s = sent.get(k) or []
-        t = ta.get(k) or []
         rows.append({
             "period": k,
-            "opened": opened.get(k, 0),
-            "closed": closed.get(k, 0),
-            "avg_turnaround": round(sum(t) / len(t), 1) if t else None,
+            "opened": opened[k],
             "avg_sentiment": round(sum(s) / len(s), 4) if s else 0.0,
             "top_category": cats[k].most_common(1)[0][0] if cats.get(k) else None,
         })

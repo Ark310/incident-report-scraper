@@ -26,14 +26,6 @@ def test_update_writes_changelog(tmp_path):
     assert entry["field"] == "status"
     assert entry["old"] == "Review" and entry["new"] == "Closed"
 
-def test_observed_closed_at_set_on_close(tmp_path):
-    s = IncidentStore(tmp_path); s.load()
-    s.upsert(rec(status="Review"), "2026-07-17")
-    s.upsert(rec(status="Closed"), "2026-07-20")
-    s.flush()
-    state = json.loads((tmp_path / "state" / "scraped_incidents.json").read_text(encoding="utf-8"))
-    assert state["837"]["observed_closed_at"] == "2026-07-20"
-
 def test_record_file_written(tmp_path):
     s = IncidentStore(tmp_path); s.load()
     s.upsert(rec(), "2026-07-17")
@@ -54,10 +46,10 @@ def test_corrupt_state_file_is_backed_up_not_lost(tmp_path):
     assert s.state == {}
     assert (tmp_path / "state" / "scraped_incidents.json.corrupt").exists()
 
-def test_observed_closed_at_sticky_across_runs(tmp_path):
+def test_no_observed_closed_at_written(tmp_path):
     s = IncidentStore(tmp_path); s.load()
-    s.upsert(rec(status="Review"), "2026-07-17")
-    s.upsert(rec(status="Closed"), "2026-07-20")
-    s.upsert(rec(status="Closed"), "2026-07-25"); s.flush()
+    s.upsert(rec(status="Closed"), "2026-07-20"); s.flush()
     state = json.loads((tmp_path / "state" / "scraped_incidents.json").read_text("utf-8"))
-    assert state["837"]["observed_closed_at"] == "2026-07-20"   # not overwritten
+    assert "observed_closed_at" not in state["837"]
+    saved = json.loads((tmp_path / "data" / "incident_837.json").read_text("utf-8"))
+    assert "observed_closed_at" not in saved

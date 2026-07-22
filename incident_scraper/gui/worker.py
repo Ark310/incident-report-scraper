@@ -37,7 +37,8 @@ class ReportWorker(QObject):
     failed = Signal(str)
 
     def __init__(self, output_dir, run_date=None, workers=4,
-                 do_report=True, do_scrape=True, pseudonymize=False, version="1.0.0"):
+                 do_report=True, do_scrape=True, pseudonymize=False, version="1.0.1",
+                 weights=None, reason_weights=None, sentiment_weights=None):
         super().__init__()
         self.output_dir = output_dir
         self.run_date = run_date or date.today().isoformat()
@@ -46,6 +47,9 @@ class ReportWorker(QObject):
         self.do_scrape = do_scrape
         self.pseudonymize = pseudonymize
         self.version = version
+        self.weights = weights
+        self.reason_weights = reason_weights
+        self.sentiment_weights = sentiment_weights
 
     @Slot()
     def run(self):
@@ -61,7 +65,9 @@ class ReportWorker(QObject):
                 self.message.emit("Building report…")
                 result["report"] = build_report(
                     self.output_dir, generated_at=self.run_date, version=self.version,
-                    pseudonymize=self.pseudonymize)
+                    pseudonymize=self.pseudonymize, weights=self.weights,
+                    reason_weights=self.reason_weights,
+                    sentiment_weights=self.sentiment_weights)
             self.message.emit("Done.")
             self.finished.emit(result)
         except Exception as exc:

@@ -26,7 +26,7 @@ def _sheet(wb, title, headers, rows, *, autofilter=False):
 
 _RAW_COLS = ["incident_id", "portal_id", "title", "client_name", "status", "severity",
              "category", "discovered_by", "assigned_to", "created_date", "created_by",
-             "updated_by", "observed_closed_at", "sentiment_overall", "sentiment_label"]
+             "updated_by", "sentiment_overall", "sentiment_label"]
 
 def write_workbook(path, context) -> None:
     wb = Workbook()
@@ -41,8 +41,7 @@ def write_workbook(path, context) -> None:
             ("Total incidents", k["total"]), ("Open", k["open_count"]),
             ("Closed", k["by_status"].get("Closed", 0)),
             ("New this run", k["new_this_run"]), ("Updated this run", k["updated_this_run"]),
-            ("Avg sentiment", k["avg_sentiment"]),
-            ("Avg turnaround (days)", "n/a" if k["tracked_turnaround_avg"] is None else k["tracked_turnaround_avg"])]
+            ("Avg sentiment", k["avg_sentiment"])]
     for i, (label, val) in enumerate(meta, start=3):
         cover[f"A{i}"] = label; cover[f"A{i}"].font = Font(bold=True)
         cover[f"B{i}"] = val
@@ -55,7 +54,7 @@ def write_workbook(path, context) -> None:
                          r.get("client_name"), r.get("status"), r.get("severity"),
                          r.get("category"), r.get("discovered_by"), r.get("assigned_to"),
                          r.get("created_date"), r.get("created_by"), r.get("updated_by"),
-                         r.get("observed_closed_at"), s.get("overall"), s.get("label")])
+                         s.get("overall"), s.get("label")])
     _sheet(wb, "Raw Incidents", _RAW_COLS, raw_rows, autofilter=True)
 
     fault_rows = []
@@ -73,7 +72,7 @@ def write_workbook(path, context) -> None:
     people_rows.append(["— Resolvers —", "", ""])
     people_rows += [[n, c, ""] for n, c in lb["resolvers"]]
     people_rows.append(["— Effort score —", "score", ""])
-    people_rows += [[e["person"], e["score"], f"q{e['quality']}/t{e['turnaround']}/v{e['volume']}/r{e['recurrence']}"]
+    people_rows += [[e["person"], e["score"], f"q{e['quality']}/v{e['volume']}/r{e['recurrence']}"]
                     for e in context["effort"]]
     people_rows.append(["— Troublemakers —", "weighted", "reasons"])
     people_rows += [[t["individual"], t["weighted"],
@@ -83,14 +82,22 @@ def write_workbook(path, context) -> None:
 
     trend_rows = ([["Category", n, c] for n, c in lb["category_mix"]]
                   + [["Severity", n, c] for n, c in lb["severity_mix"]]
-                  + [["Discovered By", n, c] for n, c in lb["discoverers"]])
+                  + [["Discovered By", n, c] for n, c in lb["discoverers"]]
+                  + [["Fault Reason", n, c] for n, c in lb["reason_mix"]]
+                  + [["Client", n, c] for n, c in lb["client_mix"]])
     _sheet(wb, "Trends", ["dimension", "value", "count"], trend_rows)
 
+    bl = context["backlog"]
+    _sheet(wb, "Backlog",
+           ["incident_id", "age_days", "status", "category", "severity",
+            "assigned_to", "client_name", "title"],
+           [[o["incident_id"], o["age_days"], o["status"], o["category"], o["severity"],
+             o["assigned_to"], o["client_name"], o["title"]] for o in bl["oldest"]])
+
     def period_rows(pkey):
-        return [[p["period"], p["opened"], p["closed"],
-                 "n/a" if p["avg_turnaround"] is None else p["avg_turnaround"],
-                 p["avg_sentiment"], p["top_category"]] for p in context["periods"][pkey]]
-    ph = ["period", "opened", "closed", "avg_turnaround_days", "avg_sentiment", "top_category"]
+        return [[p["period"], p["opened"], p["avg_sentiment"], p["top_category"]]
+                for p in context["periods"][pkey]]
+    ph = ["period", "opened", "avg_sentiment", "top_category"]
     _sheet(wb, "Weekly", ph, period_rows("week"))
     _sheet(wb, "Monthly", ph, period_rows("month"))
     _sheet(wb, "Yearly", ph, period_rows("year"))
@@ -103,6 +110,18 @@ def write_workbook(path, context) -> None:
     _sheet(wb, "Sentiment",
            ["incident_id", "description", "initial_review", "resolution", "comments", "overall", "label"],
            sent_rows)
+
+    w = context["weights"]
+    meth_rows = (
+        [["Sentiment", "VADER compound per field; blank fields ignored; weighted average, renormalised", ""]]
+        + [["Sentiment weight", k2, v] for k2, v in w["sentiment"].items()]
+        + [["Effort score", "per resolver on Closed incidents; components min-max normalised, weighted, x100", ""]]
+        + [["Effort weight", k2, v] for k2, v in w["effort"].items()]
+        + [["Troublemakers", "fault marks weighted by reason (unlisted reasons = 1.0)", ""]]
+        + [["Reason weight", k2, v] for k2, v in w["reason"].items()]
+        + [["Backlog", f"open = status present and not Closed; age = today ({context['today']}) - created_date", ""]]
+        + [["Close date", "not available from the portal - no turnaround/time-to-close is reported", ""]])
+    _sheet(wb, "Methodology", ["topic", "detail", "value"], meth_rows)
 
     chg_rows = [[c.get("incident_id"), c.get("field"), c.get("old"), c.get("new"), c.get("detected_at")]
                 for c in context["change_log"]]

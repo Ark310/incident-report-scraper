@@ -31,3 +31,13 @@ def test_no_text_is_neutral():
     s = score_incident({"description": "", "initial_review_results": "",
                         "resolution_immediate_actions": "", "fault_details": []})
     assert s["overall"] == 0.0 and s["label"] == "neutral"
+
+def test_custom_sentiment_weights_change_overall():
+    from incident_scraper.analysis.sentiment import score_incident
+    rec = {"description": "terrible broken awful", "initial_review_results": "",
+           "resolution_immediate_actions": "great excellent fix", "fault_details": []}
+    resolution_heavy = score_incident(rec, {"description": 0.0, "resolution": 1.0,
+                                            "initial_review": 0.0, "comments": 0.0})
+    description_heavy = score_incident(rec, {"description": 1.0, "resolution": 0.0,
+                                             "initial_review": 0.0, "comments": 0.0})
+    assert resolution_heavy["overall"] > 0 > description_heavy["overall"]

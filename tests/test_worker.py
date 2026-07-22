@@ -30,3 +30,16 @@ def test_worker_constructs_without_qapp():
     w = worker.ReportWorker(output_dir="out", run_date="2026-07-20",
                             workers=2, do_report=True, pseudonymize=False)
     assert w.output_dir == "out" and w.do_report is True
+
+def test_worker_forwards_weights(monkeypatch):
+    import incident_scraper.gui.worker as w
+    seen = {}
+    monkeypatch.setattr(w, "build_report", lambda *a, **k: seen.update(k) or
+                        {"xlsx": "x", "html": "h", "total": 0})
+    wk = w.ReportWorker(output_dir="out", do_scrape=False, do_report=True,
+                        weights={"quality": 0.9}, reason_weights={"X": 2.0},
+                        sentiment_weights={"resolution": 0.8})
+    wk.run()
+    assert seen["weights"] == {"quality": 0.9}
+    assert seen["reason_weights"] == {"X": 2.0}
+    assert seen["sentiment_weights"] == {"resolution": 0.8}

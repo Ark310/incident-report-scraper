@@ -39,5 +39,5 @@ exe = EXE(
 )
 coll = COLLECT(
     exe, a.binaries, a.zipfiles, a.datas,
-    strip=False, upx=False, name="ContosoIncidentReportScraper-v1.0.0",
+    strip=False, upx=False, name="ContosoIncidentReportScraper-v1.0.1",
 )

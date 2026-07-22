@@ -86,16 +86,12 @@ class IncidentStore:
             self._diff_fields(iid, record)
 
         prev = self.state.get(iid, {})
-        observed_closed = prev.get("observed_closed_at")
-        if (record.get("status") or "").lower() == "closed" and not observed_closed:
-            observed_closed = run_date
 
         meta = {
             "hash": content_hash(record),
             "portal_id": record.get("portal_id"),
             "status": record.get("status"),
             "created_on": record.get("created_date"),
-            "observed_closed_at": observed_closed,
             "first_seen": prev.get("first_seen", run_date),
             "last_seen": run_date,
             "last_changed": run_date if classification != "unchanged"
@@ -105,7 +101,6 @@ class IncidentStore:
         # persist the full record (with computed fields, minus internal keys)
         out = {k: v for k, v in record.items() if not k.startswith("_")}
         out["content_hash"] = meta["hash"]
-        out["observed_closed_at"] = observed_closed
         out["first_seen"] = meta["first_seen"]
         out["last_seen"] = meta["last_seen"]
         out["scraped_at"] = run_date

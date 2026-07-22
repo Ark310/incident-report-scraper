@@ -1,45 +1,78 @@
-import re
 from incident_scraper.report.html_dashboard import render
 
 def _ctx():
+    rec = {"incident_id": "101", "portal_id": "10001", "title": "T-101",
+           "client_name": "Sample Client A", "status": "Review", "assigned_to": None,
+           "severity": "Minor", "category": "Policy Breach", "discovered_by": "CSQA",
+           "created_date": "2026-01-05", "created_by": "Creator One",
+           "updated_by": "Resolver One", "description": "d",
+           "initial_review_results": "", "resolution_immediate_actions": "fixed",
+           "fault_details": [{"individual": "Person X", "marked_by": "Reviewer A",
+                              "fault": None, "reason": "Negligence", "comment": ""}],
+           "sentiment": {"description": 0.0, "initial_review": 0.0, "resolution": 0.3,
+                         "comments": 0.0, "overall": 0.1, "label": "positive"}}
     return {
-        "generated_at": "2026-07-20 10:00", "version": "1.0.0", "pseudonymized": True,
-        "records": [], "change_log": [{"incident_id": "1", "field": "status",
-                     "old": "Review", "new": "Closed", "detected_at": "2026-07-20"}],
-        "kpis": {"total": 2, "by_status": {"Closed": 1, "Review": 1}, "open_count": 1,
-                 "new_this_run": 1, "updated_this_run": 1, "avg_sentiment": 0.1,
-                 "tracked_turnaround_avg": 10.0},
-        "periods": {"week": [], "month": [{"period": "2026-01", "opened": 2, "closed": 1,
-                    "avg_turnaround": 10.0, "avg_sentiment": 0.1, "top_category": "Policy Breach"}],
-                    "year": [{"period": "2026", "opened": 2, "closed": 1,
-                    "avg_turnaround": 10.0, "avg_sentiment": 0.1, "top_category": "Policy Breach"}]},
-        "leaderboards": {"creators": [("Creator One", 2)], "resolvers": [("Resolver One", 1)],
-                         "discoverers": [("CSQA", 2)], "category_mix": [("Policy Breach", 2)],
-                         "severity_mix": [("Minor", 2)],
-                         "troublemakers": [{"individual": "Person X", "marks": 2,
-                                            "weighted": 4.0, "reasons": {"Negligence": 1, "Oversight": 1}}]},
-        "effort": [{"person": "Resolver One", "quality": 1.0, "turnaround": 1.0,
-                    "volume": 1.0, "recurrence": 1.0, "score": 100.0}],
+        "generated_at": "2026-07-20 10:00", "version": "1.0.1", "pseudonymized": False,
+        "today": "2026-07-20", "records": [rec],
+        "change_log": [{"incident_id": "101", "field": "status", "old": "New",
+                        "new": "Review", "detected_at": "2026-07-20"}],
+        "weights": {"effort": {"quality": 0.45, "volume": 0.25, "recurrence": 0.30},
+                    "reason": {"Negligence": 3.0},
+                    "sentiment": {"description": 0.25, "initial_review": 0.20,
+                                  "resolution": 0.45, "comments": 0.10}},
+        "kpis": {"total": 1, "by_status": {"Review": 1}, "open_count": 1,
+                 "new_this_run": 1, "updated_this_run": 1, "avg_sentiment": 0.1},
+        "periods": {"week": [], "month": [{"period": "2026-01", "opened": 1,
+                    "avg_sentiment": 0.1, "top_category": "Policy Breach"}], "year": []},
+        "leaderboards": {"creators": [("Creator One", 1)], "resolvers": [],
+                         "discoverers": [("CSQA", 1)], "category_mix": [("Policy Breach", 1)],
+                         "severity_mix": [("Minor", 1)], "reason_mix": [("Negligence", 1)],
+                         "client_mix": [("Sample Client A", 1)],
+                         "troublemakers": [{"individual": "Person X", "marks": 1,
+                                            "weighted": 3.0, "reasons": {"Negligence": 1}}]},
+        "effort": [],
+        "backlog": {"open_count": 1,
+                    "oldest": [{"incident_id": "101", "age_days": 196, "status": "Review",
+                                "category": "Policy Breach", "severity": "Minor",
+                                "assigned_to": None, "client_name": "Sample Client A",
+                                "title": "T-101"}],
+                    "by_category": [("Policy Breach", 1)], "by_severity": [("Minor", 1)],
+                    "by_assignee": [("(unassigned)", 1)], "by_client": [("Sample Client A", 1)]},
     }
 
-def test_render_is_self_contained():
+def test_self_contained_and_no_close_date():
     html = render(_ctx())
     assert html.lstrip().lower().startswith("<!doctype html>")
-    # no external resources / scripts
-    assert "src=" not in html
-    assert "<script" not in html.lower()
-    assert "http://" not in html and "https://" not in html
-    assert "cdn" not in html.lower()
-    # key content present
-    assert "INTERNAL ONLY" in html
-    assert "Person X" in html
-    assert "Resolver One" in html
-    assert "2026-01" in html
-    assert "<svg" in html
+    assert "src=" not in html and "<script" not in html.lower()
+    assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
+    for banned in ("turnaround", "Closed date", "closed date"):
+        assert banned.lower() not in html.lower()
 
-def test_html_escaping():
+def test_structure_nav_sections_and_drilldown():
+    html = render(_ctx())
+    assert "<nav" in html
+    for anchor in ("#overview", "#trends", "#people", "#backlog", "#methodology", "#details"):
+        assert anchor in html
+    assert html.count("<details") >= 6          # collapsible sections + per-incident
+    assert "196" in html                        # age of the oldest open incident
+    assert "(unassigned)" in html
+    assert "Person X" in html
+
+def test_methodology_shows_configured_weights():
+    html = render(_ctx())
+    assert "How these numbers are calculated" in html
+    assert "0.45" in html and "3.0" in html      # effort quality + Negligence weights
+
+def test_methodology_escapes_weight_values():
+    # weights come from user-editable config; a non-numeric value must not inject markup
+    ctx = _ctx()
+    ctx["weights"]["reason"] = {"Negligence": "<b>bad</b>"}
+    html = render(ctx)
+    assert "<b>bad</b>" not in html
+    assert "&lt;b&gt;bad&lt;/b&gt;" in html
+
+def test_escaping():
     ctx = _ctx()
     ctx["leaderboards"]["creators"] = [("A & <b>", 1)]
     html = render(ctx)
     assert "A &amp; &lt;b&gt;" in html
-    assert "<b>" not in html.split("<body")[1].replace("<b>0", "")  # no raw injected tag
