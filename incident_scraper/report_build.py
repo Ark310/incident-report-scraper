@@ -65,14 +65,29 @@ def build_report(output_dir, *, generated_at, version=None,
 
     xlsx = output_dir / "incidents.xlsx"
     html = output_dir / "report.html"
-    for stale in (xlsx, html):          # never leave a previous version alongside the new one
-        try:
-            stale.unlink()
-        except FileNotFoundError:
-            pass
-    write_workbook(xlsx, ctx)
+    # Build both artifacts beside the originals, then swap them in only once BOTH
+    # have been written. v1.0.1 deleted the old files up front, so a failure part
+    # way through (disk full, permission error, an openpyxl error on odd data) left
+    # NEITHER the old nor the new report - strictly worse than doing nothing, and
+    # in direct contradiction of this module's promise that a good report survives a
+    # failed build. The empty-scope guard above covers a refused scope; this covers
+    # a write that blows up.
+    tmp_xlsx = xlsx.with_name(xlsx.name + ".tmp")
+    tmp_html = html.with_name(html.name + ".tmp")
+    try:
+        write_workbook(tmp_xlsx, ctx)
+        write_html(tmp_html, ctx)
+        # Path.replace is atomic on the same volume. The two renames are not atomic
+        # as a pair, but the exposure shrinks from a whole build to two syscalls.
+        tmp_xlsx.replace(xlsx)
+        tmp_html.replace(html)
+    finally:
+        for tmp in (tmp_xlsx, tmp_html):
+            try:
+                tmp.unlink()            # no-op once replace() has consumed it
+            except FileNotFoundError:
+                pass
     log.info("Wrote %s", xlsx.name)
-    write_html(html, ctx)
     log.info("Wrote %s", html.name)
 
     manifest = output_dir / "last_report.json"

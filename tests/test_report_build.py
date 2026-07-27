@@ -102,6 +102,7 @@ def test_build_report_writes_a_manifest(tmp_path):
     assert manifest["scope_label"] == "All time"
     assert manifest["version"] == "1.1.0"
     assert manifest["html"].endswith("report.html")
+    assert manifest["xlsx"].endswith("incidents.xlsx")
     assert res["scope_label"] == "All time"
 
 
@@ -115,18 +116,22 @@ def test_scope_narrows_both_artifacts(tmp_path):
     ws = load_workbook(out / "incidents.xlsx")["Raw Incidents"]
     ids = [ws.cell(row=r, column=1).value for r in range(2, ws.max_row + 1)]
     assert ids == ["1"]
-    assert "July 2026" in (out / "report.html").read_text(encoding="utf-8")
+    html = (out / "report.html").read_text(encoding="utf-8")
+    assert "July 2026" in html
+    assert "T2" not in html            # the August incident must not appear anywhere
 
 
 def test_empty_scope_is_refused_and_leaves_the_previous_report_intact(tmp_path):
     from incident_scraper.report_build import build_report, EmptyScopeError
     out = _store(tmp_path, "2026-07-22")
     build_report(out, generated_at="2026-07-27T10:54:11")
-    before = (out / "report.html").read_text(encoding="utf-8")
+    before = {name: (out / name).read_bytes()
+              for name in ("report.html", "incidents.xlsx", "last_report.json")}
     with pytest.raises(EmptyScopeError) as exc:
         build_report(out, generated_at="2026-07-27T11:00:00", scope="2020-01")
     assert "January 2020" in str(exc.value)
-    assert (out / "report.html").read_text(encoding="utf-8") == before
+    for name, data in before.items():
+        assert (out / name).read_bytes() == data, name
 
 
 def test_report_header_shows_date_and_time(tmp_path):
@@ -145,3 +150,48 @@ def test_empty_scope_message_is_console_safe(tmp_path):
     with pytest.raises(EmptyScopeError) as exc:
         build_report(out, generated_at="2026-07-27T10:54:11", scope="2015-01")
     str(exc.value).encode("cp437")     # raises UnicodeEncodeError if not console-safe
+
+
+def _change_log(out, rows):
+    state = out / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "change_log.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+
+def test_scope_narrows_the_change_log_too(tmp_path):
+    """The change log must be filtered by the same scope as the records, or a
+    scoped report would show changes for incidents it does not contain."""
+    from openpyxl import load_workbook
+    from incident_scraper.report_build import build_report
+    out = _store(tmp_path, "2026-07-22", "2026-08-01")     # incident 1 July, 2 August
+    _change_log(out, [
+        {"incident_id": "1", "field": "status", "old": "New", "new": "Closed",
+         "detected_at": "2026-07-27"},
+        {"incident_id": "2", "field": "status", "old": "New", "new": "Review",
+         "detected_at": "2026-07-27"},
+    ])
+    build_report(out, generated_at="2026-07-27T10:54:11", scope="2026-07")
+    ws = load_workbook(out / "incidents.xlsx")["Change Log"]
+    ids = [ws.cell(row=r, column=1).value for r in range(2, ws.max_row + 1)]
+    assert ids == ["1"], ids           # incident 2's change row must be filtered out
+
+
+def test_a_failed_write_leaves_the_previous_artifacts_intact(tmp_path, monkeypatch):
+    """v1.0.1 deleted both artifacts before writing either, so a mid-build failure
+    destroyed the good report. Building to temp files and swapping means a failed
+    write leaves the previous report untouched."""
+    import incident_scraper.report_build as rb
+    out = _store(tmp_path, "2026-07-22")
+    rb.build_report(out, generated_at="2026-07-27T10:54:11")
+    before = {n: (out / n).read_bytes() for n in ("report.html", "incidents.xlsx")}
+
+    def boom(path, ctx):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rb, "write_html", boom)
+    with pytest.raises(OSError):
+        rb.build_report(out, generated_at="2026-07-27T11:00:00")
+    for name, data in before.items():
+        assert (out / name).read_bytes() == data, name
+    assert not list(out.glob("*.tmp"))          # no temp files left behind
