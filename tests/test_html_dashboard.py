@@ -57,10 +57,16 @@ def test_self_contained_and_no_close_date():
     html = render(_ctx())
     assert html.lstrip().lower().startswith("<!doctype html>")
     # Task 8 adds an inline filter <script>, so self-containment is checked by the
-    # absence of any EXTERNAL resource (a src= attribute, a network URL, a CDN),
-    # not by the absence of <script> itself.
-    assert "src=" not in html
-    assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
+    # absence of resource-LOADING syntax (src=, an http(s)/protocol-relative href,
+    # a url(http...) in CSS, @import) rather than by the absence of <script> itself
+    # or by a blanket "no URL text anywhere" search, which would false-positive on
+    # a URL mentioned in incident narrative and false-negative on a protocol-
+    # relative reference that never spells out "http".
+    assert not re.search(r'\bsrc\s*=', html)
+    assert not re.search(r'\bhref\s*=\s*["\']https?://', html, re.I)
+    assert not re.search(r'\bhref\s*=\s*["\']//', html, re.I)    # protocol-relative
+    assert not re.search(r'url\(\s*["\']?https?://', html, re.I)
+    assert "@import" not in html
     for banned in ("turnaround", "Closed date", "closed date"):
         assert banned.lower() not in html.lower()
 
@@ -229,3 +235,18 @@ def test_filter_css_is_present():
     html = _html([_rec_h("1", "2026-07-22")])
     assert ".fbar" in html
     assert ".chip" in html
+
+
+def test_every_dynamic_region_is_wired_into_the_filter_js():
+    """The region ids in render() and the patch keys in _FILTER_JS are hand-typed
+    in two different languages. If they drift, a filtered section silently keeps
+    showing stale numbers - no error, no failing test. This pins them together.
+    """
+    from incident_scraper.report import html_dashboard as hd
+    patch_keys = set(re.findall(r"patch\['([\w-]+)'\]", hd._FILTER_JS))
+    html = _html([_rec_h("1", "2026-07-22")])
+    region_ids = set(re.findall(r"<div id='(r-[\w-]+)'>", html))
+    # r-details is deliberately not patched: its cards are fully rendered already
+    # and showDetails() only toggles their visibility.
+    assert region_ids - patch_keys == {"r-details"}, region_ids - patch_keys
+    assert patch_keys - region_ids == set(), patch_keys - region_ids

@@ -1,7 +1,8 @@
 """Self-contained, offline HTML dashboard (inline CSS + inline-SVG charts).
 
-Structure: sticky jump-nav, collapsible <details> sections, and a per-incident
-drill-down at the bottom. No scripts, no external resources.
+Structure: sticky jump-nav, collapsible <details> sections, a per-incident
+drill-down at the bottom, and a year/month/day filter bar. No external
+resources - all interactivity is embedded inline.
 """
 from __future__ import annotations
 from html import escape
