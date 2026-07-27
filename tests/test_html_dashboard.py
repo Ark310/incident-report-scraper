@@ -241,9 +241,14 @@ def test_every_dynamic_region_is_wired_into_the_filter_js():
     """The region ids in render() and the patch keys in _FILTER_JS are hand-typed
     in two different languages. If they drift, a filtered section silently keeps
     showing stale numbers - no error, no failing test. This pins them together.
+
+    Comments are stripped first: a commented-out patch line is not wiring, and a
+    naive text search would count it as though it were.
     """
     from incident_scraper.report import html_dashboard as hd
-    patch_keys = set(re.findall(r"patch\['([\w-]+)'\]", hd._FILTER_JS))
+    js = re.sub(r'/\*.*?\*/', '', hd._FILTER_JS, flags=re.S)   # block comments
+    js = re.sub(r'^\s*//.*$', '', js, flags=re.M)              # line comments
+    patch_keys = set(re.findall(r"patch\['([\w-]+)'\]", js))
     html = _html([_rec_h("1", "2026-07-22")])
     region_ids = set(re.findall(r"<div id='(r-[\w-]+)'>", html))
     # r-details is deliberately not patched: its cards are fully rendered already
