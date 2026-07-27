@@ -29,6 +29,24 @@ def _sheet(wb, title, headers, rows, *, autofilter=False):
         ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(rows)+1}"
     return ws
 
+_NARRATIVE_COL_NAMES = ("description", "initial_review_results",
+                        "resolution_immediate_actions")
+
+
+def _wrap_columns(ws, headers, names, *, width=60) -> None:
+    """Wrap the free-text columns so paragraph-length narrative is readable.
+
+    The generic _sheet() width calculation caps at 48 chars, which clips long text to
+    one line; these columns need real wrapping instead.
+    """
+    for name in names:
+        if name not in headers:
+            continue
+        idx = headers.index(name) + 1
+        ws.column_dimensions[get_column_letter(idx)].width = width
+        for (cell,) in ws.iter_rows(min_row=2, min_col=idx, max_col=idx):
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+
 _RAW_COLS = ["incident_id", "portal_id", "title", "client_name", "status", "severity",
              "category", "discovered_by", "assigned_to", "created_date", "created_by",
              "updated_by", "sentiment_overall", "sentiment_label",
@@ -64,7 +82,8 @@ def write_workbook(path, context) -> None:
                          s.get("overall"), s.get("label"),
                          r.get("description"), r.get("initial_review_results"),
                          r.get("resolution_immediate_actions")])
-    _sheet(wb, "Raw Incidents", _RAW_COLS, raw_rows, autofilter=True)
+    raw_ws = _sheet(wb, "Raw Incidents", _RAW_COLS, raw_rows, autofilter=True)
+    _wrap_columns(raw_ws, _RAW_COLS, _NARRATIVE_COL_NAMES)
 
     narrative_rows = []
     for r in context["records"]:
@@ -73,10 +92,12 @@ def write_workbook(path, context) -> None:
             [r.get("incident_id"), r.get("title")]
             + [text or missing for text, (_, missing) in zip(texts, _NARRATIVE)]
             + ["yes" if any(texts) else "no"])
-    _sheet(wb, "Narrative Details",
-           ["incident_id", "title", "description", "initial_review_results",
-            "resolution_immediate_actions", "has_details"],
-           narrative_rows, autofilter=True)
+    narrative_headers = ["incident_id", "title", "description",
+                         "initial_review_results", "resolution_immediate_actions",
+                         "has_details"]
+    narrative_ws = _sheet(wb, "Narrative Details", narrative_headers,
+                          narrative_rows, autofilter=True)
+    _wrap_columns(narrative_ws, narrative_headers, _NARRATIVE_COL_NAMES)
 
     fault_rows = []
     for r in context["records"]:

@@ -140,3 +140,19 @@ def test_incident_with_no_fault_rows_at_all_also_gets_the_explicit_row(tmp_path)
     ws = load_workbook(p)["Fault Details"]
     rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
     assert rows == [["7", "No incident details recorded", None, None, None, None]]
+
+
+def test_narrative_columns_wrap_long_text(tmp_path):
+    """Spec 6.2 requires wrapped text on the narrative columns. Without wrap_text,
+    paragraph-length narrative renders as one clipped line on every row."""
+    from openpyxl import load_workbook
+    from incident_scraper.report.excel_writer import write_workbook
+    long_text = "sentence one. " * 40
+    p = tmp_path / "w.xlsx"
+    write_workbook(p, _ctx([_rec_with(description=long_text)]))
+    wb = load_workbook(p)
+    for sheet in ("Raw Incidents", "Narrative Details"):
+        ws = wb[sheet]
+        headers = [c.value for c in ws[1]]
+        idx = headers.index("description") + 1
+        assert ws.cell(row=2, column=idx).alignment.wrap_text is True, sheet
