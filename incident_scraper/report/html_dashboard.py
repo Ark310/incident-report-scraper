@@ -6,7 +6,7 @@ drill-down at the bottom. No scripts, no external resources.
 from __future__ import annotations
 from html import escape
 from pathlib import Path
-from .brand import PALETTE, FONT_STACK
+from .brand import PALETTE, FONT_STACK, friendly_stamp
 from .faults import NO_DETAILS, real_faults
 
 def _bars(pairs, color, width=520, bar_h=22, gap=8, label_w=170):
@@ -218,7 +218,8 @@ def render(context) -> str:
 <title>Contoso Incident Report</title><style>{css}</style></head>
 <body><div class="wrap">
 <header><h1>Contoso Incident Report</h1>
-<div class="sub">Generated {escape(context['generated_at'])} · v{escape(context['version'])}
+<div class="sub">Generated {escape(friendly_stamp(context['generated_at']))} · v{escape(context['version'])}
+· scope {escape(context.get('scope_label') or 'All time')}
 · <span class="banner">INTERNAL ONLY</span> {pseudo}</div></header>
 <nav><a href="#overview">Overview</a><a href="#trends">Trends</a><a href="#people">People</a>
 <a href="#backlog">Backlog</a><a href="#changes">Changes</a>

@@ -66,3 +66,71 @@ def test_build_report_replaces_stale_outputs(tmp_path):
     res = build_report(out, generated_at="2026-07-20 10:00", today="2026-07-20")
     assert "STALE" not in Path(res["html"]).read_text("utf-8")
     assert Path(res["xlsx"]).stat().st_size > 100     # real workbook, not the stub
+
+
+import json
+import pytest
+
+
+def _store(tmp_path, *dates):
+    data = tmp_path / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    for i, d in enumerate(dates, start=1):
+        (data / f"incident_{i}.json").write_text(json.dumps({
+            "incident_id": str(i), "title": f"T{i}", "status": "Closed",
+            "created_date": d, "description": "d", "fault_details": [],
+            "first_seen": "2026-07-27"}), encoding="utf-8")
+    return tmp_path
+
+
+def test_friendly_stamp_formats_date_and_time():
+    from incident_scraper.report.brand import friendly_stamp
+    assert friendly_stamp("2026-07-27T10:54:11") == "Mon 27 Jul 2026, 10:54 AM"
+    assert friendly_stamp("2026-07-27T09:05:00") == "Mon 27 Jul 2026, 9:05 AM"
+    assert friendly_stamp("2026-07-27T13:00:00") == "Mon 27 Jul 2026, 1:00 PM"
+    assert friendly_stamp("not-a-date") == "not-a-date"
+
+
+def test_build_report_writes_a_manifest(tmp_path):
+    from incident_scraper.report_build import build_report
+    out = _store(tmp_path, "2026-07-22", "2026-08-01")
+    res = build_report(out, generated_at="2026-07-27T10:54:11", version="1.1.0")
+    manifest = json.loads((out / "last_report.json").read_text(encoding="utf-8"))
+    assert manifest["generated_at"] == "2026-07-27T10:54:11"
+    assert manifest["records"] == 2
+    assert manifest["scope"] == "all"
+    assert manifest["scope_label"] == "All time"
+    assert manifest["version"] == "1.1.0"
+    assert manifest["html"].endswith("report.html")
+    assert res["scope_label"] == "All time"
+
+
+def test_scope_narrows_both_artifacts(tmp_path):
+    from openpyxl import load_workbook
+    from incident_scraper.report_build import build_report
+    out = _store(tmp_path, "2026-07-22", "2026-08-01")
+    res = build_report(out, generated_at="2026-07-27T10:54:11", scope="2026-07")
+    assert res["total"] == 1
+    assert res["scope_label"] == "July 2026"
+    ws = load_workbook(out / "incidents.xlsx")["Raw Incidents"]
+    ids = [ws.cell(row=r, column=1).value for r in range(2, ws.max_row + 1)]
+    assert ids == ["1"]
+    assert "July 2026" in (out / "report.html").read_text(encoding="utf-8")
+
+
+def test_empty_scope_is_refused_and_leaves_the_previous_report_intact(tmp_path):
+    from incident_scraper.report_build import build_report, EmptyScopeError
+    out = _store(tmp_path, "2026-07-22")
+    build_report(out, generated_at="2026-07-27T10:54:11")
+    before = (out / "report.html").read_text(encoding="utf-8")
+    with pytest.raises(EmptyScopeError) as exc:
+        build_report(out, generated_at="2026-07-27T11:00:00", scope="2020-01")
+    assert "January 2020" in str(exc.value)
+    assert (out / "report.html").read_text(encoding="utf-8") == before
+
+
+def test_report_header_shows_date_and_time(tmp_path):
+    from incident_scraper.report_build import build_report
+    out = _store(tmp_path, "2026-07-22")
+    build_report(out, generated_at="2026-07-27T10:54:11")
+    assert "Mon 27 Jul 2026, 10:54 AM" in (out / "report.html").read_text(encoding="utf-8")
