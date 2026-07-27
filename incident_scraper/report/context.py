@@ -78,15 +78,19 @@ def _aggregate(records, change_log, *, today, eff_w, rsn_w,
 def build_slices(records, change_log, *, today, eff_w, rsn_w) -> dict[str, dict]:
     """{slice_key: payload}. Records MUST already be enriched."""
     latest_first, latest_detected = _run_markers(records, change_log)
-    by_incident: dict[str, list[dict]] = {}
-    for entry in change_log:
-        by_incident.setdefault(str(entry.get("incident_id")), []).append(entry)
 
     out = {}
     for key, positions in _slices.build_slice_index(records).items():
         subset = [records[i] for i in positions]
         ids = [str(r.get("incident_id")) for r in subset]
-        sub_log = [e for i in ids for e in by_incident.get(i, [])]
+        # Filter the change log in ITS OWN order, which is chronological because
+        # state.py appends to change_log.jsonl. Do not regroup by incident first:
+        # that makes the list incident-major, so the [-50:] tail below would keep
+        # stale entries for a later incident while dropping genuinely more recent
+        # ones for an earlier incident. This mirrors the top-level change_log[-50:]
+        # truncation in html_dashboard.py.
+        id_set = set(ids)
+        sub_log = [e for e in change_log if str(e.get("incident_id")) in id_set]
         payload = _aggregate(subset, sub_log, today=today, eff_w=eff_w, rsn_w=rsn_w,
                              latest_first=latest_first, latest_detected=latest_detected)
         payload["incident_ids"] = ids

@@ -98,3 +98,22 @@ def test_sentiment_enrichment_runs_exactly_once_for_the_whole_build(monkeypatch)
     monkeypatch.setattr(ctxmod._sent, "enrich", counting)
     _ctx([_rec(str(i), created=f"2026-0{(i % 3) + 1}-0{(i % 5) + 1}") for i in range(6)])
     assert calls["n"] == 1
+
+
+def test_slice_change_log_tail_keeps_the_most_recent_entries_in_order():
+    """Guards a real ordering trap. If entries are grouped by incident before the
+    tail is taken, the list becomes incident-major and [-50:] keeps stale entries
+    for one incident while dropping newer ones for another. Needs >1 entry per
+    incident AND >50 entries total to bite -- one entry per incident cannot expose it.
+    """
+    recs = [_rec("1", created="2026-01-05"), _rec("2", created="2026-01-06")]
+    # 60 entries alternating between the two incidents, oldest first.
+    log = [{"incident_id": "1" if i % 2 else "2", "field": "status",
+            "old": "New", "new": f"S{i}",
+            "detected_at": f"2026-07-27T00:{i:02d}:00"} for i in range(60)]
+    ctx = build_context(recs, log, generated_at="2026-07-27T10:00:00", version="1.1.0",
+                        pseudonymized=False, today="2026-07-27")
+    jan = ctx["slices"]["2026-01"]        # holds both incidents, so all 60 entries
+    assert len(jan["change_log"]) == 50
+    # The 50 most recent of the 60, still chronological.
+    assert [e["new"] for e in jan["change_log"]] == [f"S{i}" for i in range(10, 60)]
