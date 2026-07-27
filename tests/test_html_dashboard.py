@@ -76,3 +76,33 @@ def test_escaping():
     ctx["leaderboards"]["creators"] = [("A & <b>", 1)]
     html = render(ctx)
     assert "A &amp; &lt;b&gt;" in html
+
+def test_blank_fault_rows_render_as_an_explicit_message():
+    from incident_scraper.report.html_dashboard import _details_section
+    rec = {"incident_id": "9", "title": "T", "description": "d",
+           "fault_details": [{"individual": "", "marked_by": "", "fault": "",
+                              "reason": "", "comment": ""}],
+           "sentiment": {"overall": 0.0, "label": "neutral"}}
+    html = _details_section([rec])
+    assert "No incident details recorded for this incident." in html
+    assert "<th>Individual</th>" not in html
+
+def test_real_fault_rows_still_render_a_table():
+    from incident_scraper.report.html_dashboard import _details_section
+    rec = {"incident_id": "9", "title": "T", "description": "d",
+           "fault_details": [{"individual": "Person One", "marked_by": "Manager",
+                              "fault": "Yes", "reason": "Negligence", "comment": "c"}],
+           "sentiment": {"overall": 0.0, "label": "neutral"}}
+    html = _details_section([rec])
+    assert "<th>Individual</th>" in html
+    assert "No incident details recorded" not in html
+
+def test_empty_narrative_fields_say_what_is_missing():
+    from incident_scraper.report.html_dashboard import _details_section
+    rec = {"incident_id": "9", "title": "T", "description": "",
+           "initial_review_results": "", "resolution_immediate_actions": "",
+           "fault_details": [], "sentiment": {"overall": 0.0, "label": "neutral"}}
+    html = _details_section([rec])
+    assert "No description recorded" in html
+    assert "No initial review recorded" in html
+    assert "No resolution recorded" in html

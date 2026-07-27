@@ -7,6 +7,7 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 from .brand import PALETTE, FONT_STACK
+from .faults import real_faults
 
 def _bars(pairs, color, width=520, bar_h=22, gap=8, label_w=170):
     pairs = list(pairs)
@@ -76,6 +77,11 @@ def _methodology(ctx):
     created date. Backlog counts group open incidents by category, severity, assignee and client.</p>
     """
 
+def _narrative(value, missing) -> str:
+    text = str(value or "").strip()
+    return escape(text) if text else f"<span class='muted'>{escape(missing)}</span>"
+
+
 def _details_section(records):
     if not records:
         return "<p class='muted'>No incidents.</p>"
@@ -89,18 +95,21 @@ def _details_section(records):
                 ["Created by", r.get("created_by")], ["Updated by", r.get("updated_by")],
                 ["Sentiment", f"{s.get('overall')} ({s.get('label')})"]]
         faults = [[f.get("individual"), f.get("marked_by"), f.get("fault"),
-                   f.get("reason"), f.get("comment")] for f in (r.get("fault_details") or [])]
+                   f.get("reason"), f.get("comment")] for f in real_faults(r)]
         fault_html = (_table(["Individual", "Marked by", "Fault", "Reason", "Comment"], faults)
-                      if faults else "<p class='muted'>No fault rows.</p>")
+                      if faults else
+                      "<p class='muted'>No incident details recorded for this incident.</p>")
         out.append(
-            f"<details class='inc'><summary>#{escape(str(r.get('incident_id')))} — "
+            f"<details class='inc' data-inc='{escape(str(r.get('incident_id')))}'>"
+            f"<summary>#{escape(str(r.get('incident_id')))} — "
             f"{escape(str(r.get('title') or ''))}</summary><div class='sec'>"
             f"{_table(['Field', 'Value'], rows)}"
-            f"<h4>Description</h4><p>{escape(str(r.get('description') or '—'))}</p>"
-            f"<h4>Initial review</h4><p>{escape(str(r.get('initial_review_results') or '—'))}</p>"
+            f"<h4>Description</h4><p>{_narrative(r.get('description'), 'No description recorded')}</p>"
+            f"<h4>Initial review</h4>"
+            f"<p>{_narrative(r.get('initial_review_results'), 'No initial review recorded')}</p>"
             f"<h4>Resolution / immediate actions</h4>"
-            f"<p>{escape(str(r.get('resolution_immediate_actions') or '—'))}</p>"
-            f"<h4>Fault details</h4>{fault_html}</div></details>")
+            f"<p>{_narrative(r.get('resolution_immediate_actions'), 'No resolution recorded')}</p>"
+            f"<h4>Incident details (fault table)</h4>{fault_html}</div></details>")
     return "".join(out)
 
 def render(context) -> str:
