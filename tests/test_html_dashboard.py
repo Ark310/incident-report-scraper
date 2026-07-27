@@ -1,3 +1,6 @@
+import json
+import re
+
 from incident_scraper.report.html_dashboard import render
 
 def _ctx():
@@ -11,9 +14,9 @@ def _ctx():
                               "fault": None, "reason": "Negligence", "comment": ""}],
            "sentiment": {"description": 0.0, "initial_review": 0.0, "resolution": 0.3,
                          "comments": 0.0, "overall": 0.1, "label": "positive"}}
-    return {
+    ctx = {
         "generated_at": "2026-07-20 10:00", "version": "1.0.1", "pseudonymized": False,
-        "today": "2026-07-20", "records": [rec],
+        "today": "2026-07-20", "records": [rec], "scope_label": "All time",
         "change_log": [{"incident_id": "101", "field": "status", "old": "New",
                         "new": "Review", "detected_at": "2026-07-20"}],
         "weights": {"effort": {"quality": 0.45, "volume": 0.25, "recurrence": 0.30},
@@ -39,11 +42,24 @@ def _ctx():
                     "by_category": [("Policy Breach", 1)], "by_severity": [("Minor", 1)],
                     "by_assignee": [("(unassigned)", 1)], "by_client": [("Sample Client A", 1)]},
     }
+    # A single incident dated 2026-01-05 belongs to all four slice keys, and since it
+    # is the only record, every slice's aggregate is identical to the top-level one
+    # computed above. This mirrors what build_context (Task 3) would produce.
+    slice_payload = {"kpis": ctx["kpis"], "periods": ctx["periods"],
+                      "leaderboards": ctx["leaderboards"], "effort": ctx["effort"],
+                      "backlog": ctx["backlog"], "incident_ids": ["101"],
+                      "change_log": ctx["change_log"]}
+    ctx["slices"] = {key: slice_payload for key in ("all", "2026", "2026-01", "2026-01-05")}
+    ctx["slice_tree"] = {"2026": {"2026-01": ["2026-01-05"]}}
+    return ctx
 
 def test_self_contained_and_no_close_date():
     html = render(_ctx())
     assert html.lstrip().lower().startswith("<!doctype html>")
-    assert "src=" not in html and "<script" not in html.lower()
+    # Task 8 adds an inline filter <script>, so self-containment is checked by the
+    # absence of any EXTERNAL resource (a src= attribute, a network URL, a CDN),
+    # not by the absence of <script> itself.
+    assert "src=" not in html
     assert "http://" not in html and "https://" not in html and "cdn" not in html.lower()
     for banned in ("turnaround", "Closed date", "closed date"):
         assert banned.lower() not in html.lower()
@@ -123,3 +139,93 @@ def test_incident_blocks_carry_their_incident_id_for_slice_filtering():
     rec = {"incident_id": "41", "title": "T", "description": "d",
            "fault_details": [], "sentiment": {"overall": 0.0, "label": "neutral"}}
     assert "data-inc='41'" in _details_section([rec])
+
+
+def _html(records, **kw):
+    from incident_scraper.report.context import build_context
+    from incident_scraper.report.html_dashboard import render
+    ctx = build_context(records, kw.pop("change_log", []),
+                        generated_at="2026-07-27T10:54:11", version="1.1.0",
+                        pseudonymized=False, today="2026-07-27", **kw)
+    return render(ctx)
+
+
+def _rec_h(iid, created, **kw):
+    base = {"incident_id": iid, "title": f"T{iid}", "status": "Closed",
+            "created_date": created, "client_name": "Client A",
+            "category": "Policy Breach", "severity": "Minor", "created_by": "C1",
+            "assigned_to": "R1", "updated_by": "R1", "discovered_by": "CSQA",
+            "description": "d", "initial_review_results": "",
+            "resolution_immediate_actions": "fixed well", "fault_details": [],
+            "first_seen": "2026-07-27"}
+    base.update(kw)
+    return base
+
+
+def _embedded_slices(html):
+    m = re.search(r"<script type=\"application/json\" id=\"slice-data\">(.*?)</script>",
+                  html, re.S)
+    assert m, "slice-data block missing"
+    return json.loads(m.group(1))
+
+
+def test_slice_data_is_embedded_and_parses():
+    html = _html([_rec_h("1", "2026-07-22"), _rec_h("2", "2026-08-01")])
+    data = _embedded_slices(html)
+    assert set(data["slices"]) >= {"all", "2026", "2026-07", "2026-08"}
+    assert data["slices"]["2026-07"]["kpis"]["total"] == 1
+    assert data["tree"] == {"2026": {"2026-07": ["2026-07-22"],
+                                     "2026-08": ["2026-08-01"]}}
+    assert data["labels"]["2026-07"] == "July 2026"
+
+
+def test_a_title_containing_a_script_end_tag_cannot_break_the_block():
+    html = _html([_rec_h("1", "2026-07-22", title="</script><b>boom</b>")])
+    data = _embedded_slices(html)          # would raise if the block was terminated
+    assert data["slices"]["all"]["kpis"]["total"] == 1
+    assert "</script><b>boom</b>" not in html
+
+
+def test_filter_bar_container_and_chip_rows_exist():
+    html = _html([_rec_h("1", "2026-07-22")])
+    assert 'id="fbar"' in html
+    for rid in ("f-years", "f-months", "f-days"):
+        assert f'id="{rid}"' in html
+
+
+def test_all_dynamic_regions_are_present():
+    html = _html([_rec_h("1", "2026-07-22")])
+    for rid in ("r-tiles", "r-status", "r-monthly-bars", "r-category", "r-severity",
+                "r-reason", "r-client", "r-week", "r-month", "r-year",
+                "r-creators", "r-resolvers", "r-discoverers", "r-troublemakers",
+                "r-effort", "r-bl-tiles", "r-bl-oldest", "r-bl-category",
+                "r-bl-severity", "r-bl-assignee", "r-bl-client", "r-changes",
+                "r-details", "r-crumb"):
+        assert f"id='{rid}'" in html or f'id="{rid}"' in html, rid
+
+
+def test_report_reads_normally_with_every_script_stripped():
+    """The no-JS fallback required by spec 4.3."""
+    html = _html([_rec_h("1", "2026-07-22"), _rec_h("2", "2026-08-01")])
+    stripped = re.sub(r"<script.*?</script>", "", html, flags=re.S)
+    assert "Total incidents" in stripped
+    assert "Policy Breach" in stripped
+    assert "Contoso Incident Report" in stripped
+    assert "<script" not in stripped
+
+
+def test_details_blocks_carry_their_incident_id():
+    html = _html([_rec_h("41", "2026-07-22")])
+    assert "data-inc='41'" in html
+
+
+def test_methodology_documents_the_filter_semantics():
+    html = _html([_rec_h("1", "2026-07-22")])
+    assert "window-relative" in html
+    assert "measured from today" in html
+
+
+def test_filter_css_is_present():
+    html = _html([_rec_h("1", "2026-07-22")])
+    assert ".fbar" in html
+    assert ".chip" in html

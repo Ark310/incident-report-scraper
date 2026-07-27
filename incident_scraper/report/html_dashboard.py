@@ -6,8 +6,10 @@ drill-down at the bottom. No scripts, no external resources.
 from __future__ import annotations
 from html import escape
 from pathlib import Path
+from ..analysis import slices as _slices
 from .brand import PALETTE, FONT_STACK, friendly_stamp
 from .faults import NO_DETAILS, real_faults
+from .jsonsafe import dumps_for_script
 
 def _bars(pairs, color, width=520, bar_h=22, gap=8, label_w=170):
     pairs = list(pairs)
@@ -47,6 +49,215 @@ def _section(anchor, title, body, open_=True):
     return (f"<section id='{anchor}'><details{o}><summary><h2>{escape(title)}</h2></summary>"
             f"<div class='sec'>{body}</div></details></section>")
 
+def _region(rid, inner) -> str:
+    """A JS-addressable region whose initial content is server-rendered, so the
+    report still reads correctly with scripts disabled."""
+    return f"<div id='{rid}'>{inner}</div>"
+
+
+def _slice_payload(context) -> dict:
+    """Everything the filter JS needs. No aggregation happens client-side — these
+    are the payloads Python already computed."""
+    tree = context["slice_tree"]
+    labels = {_slices.ALL_KEY: context.get("scope_label") or "All time",
+              _slices.UNKNOWN_KEY: _slices.label_for(_slices.UNKNOWN_KEY)}
+    for year, months in tree.items():
+        labels[year] = _slices.label_for(year)
+        for month, days in months.items():
+            labels[month] = _slices.label_for(month)
+            for day in days:
+                labels[day] = _slices.label_for(day)
+    return {"slices": context["slices"], "tree": tree, "labels": labels,
+            "palette": {k: PALETTE[k] for k in ("brand", "brand_deep", "warm", "muted")}}
+
+
+_FILTER_BAR = """
+<div id="fbar" class="fbar" hidden>
+  <div class="frow" id="f-years"></div>
+  <div class="frow" id="f-months"></div>
+  <div class="frow" id="f-days"></div>
+  <div class="fcrumb"><span id="r-crumb"></span> &middot; <span id="r-details-count"></span></div>
+</div>
+"""
+
+
+_FILTER_JS = r"""
+<script>
+(function () {
+  var node = document.getElementById('slice-data');
+  if (!node) return;
+  var DATA;
+  try { DATA = JSON.parse(node.textContent); } catch (e) { return; }
+  var P = DATA.palette;
+
+  function esc(v) {
+    var d = document.createElement('div');
+    d.textContent = (v === null || v === undefined || v === '') ? '—' : String(v);
+    return d.innerHTML;
+  }
+  function set(id, html) { var el = document.getElementById(id); if (el) el.innerHTML = html; }
+  function tile(label, value) {
+    return "<div class='tile'><div class='tv'>" + esc(value) +
+           "</div><div class='tl'>" + esc(label) + "</div></div>";
+  }
+  function bars(pairs, color) {
+    if (!pairs || !pairs.length) return "<p class='muted'>No data.</p>";
+    var width = 520, barH = 22, gap = 8, labelW = 170, plotW = width - labelW - 60, maxv = 1;
+    pairs.forEach(function (p) { if (p[1] > maxv) maxv = p[1]; });
+    var rows = pairs.map(function (p, i) {
+      var y = i * (barH + gap), w = Math.round(plotW * p[1] / maxv);
+      return "<text x='0' y='" + (y + barH * 0.7) + "' class='bl'>" + esc(p[0]) + "</text>" +
+        "<rect x='" + labelW + "' y='" + y + "' width='" + w + "' height='" + barH +
+        "' rx='3' fill='" + color + "'/>" +
+        "<text x='" + (labelW + w + 6) + "' y='" + (y + barH * 0.7) + "' class='bv'>" +
+        esc(p[1]) + "</text>";
+    }).join('');
+    var h = pairs.length * (barH + gap);
+    return "<svg viewBox='0 0 " + width + " " + h + "' width='100%' height='" + h +
+      "' role='img' class='chart'>" + rows + "</svg>";
+  }
+  function table(headers, rows, emptyMsg) {
+    if (!rows || !rows.length) return "<p class='muted'>" + esc(emptyMsg || 'No data.') + "</p>";
+    return "<table><thead><tr>" +
+      headers.map(function (h) { return "<th>" + esc(h) + "</th>"; }).join('') +
+      "</tr></thead><tbody>" +
+      rows.map(function (r) {
+        return "<tr>" + r.map(function (c) { return "<td>" + esc(c) + "</td>"; }).join('') +
+          "</tr>";
+      }).join('') + "</tbody></table>";
+  }
+  function pairsDesc(obj) {
+    return Object.keys(obj).map(function (k) { return [k, obj[k]]; })
+      .sort(function (a, b) { return b[1] - a[1]; });
+  }
+  function periodTable(rows) {
+    return table(['Period', 'Opened', 'Avg sentiment', 'Top category'],
+      rows.map(function (r) {
+        return [r.period, r.opened, r.avg_sentiment, r.top_category]; }));
+  }
+  function reasonsText(t) {
+    return Object.keys(t.reasons).map(function (k) {
+      return k + '×' + t.reasons[k]; }).join(', ');
+  }
+
+  function showDetails(ids) {
+    var want = {};
+    ids.forEach(function (i) { want[String(i)] = 1; });
+    var nodes = document.querySelectorAll('#r-details [data-inc]'), shown = 0;
+    for (var i = 0; i < nodes.length; i++) {
+      var on = !!want[nodes[i].getAttribute('data-inc')];
+      nodes[i].style.display = on ? '' : 'none';
+      if (on) shown++;
+    }
+    set('r-details-count', shown + (shown === 1 ? ' incident shown' : ' incidents shown'));
+  }
+
+  function chips(key) {
+    var parts = (key === 'all' || key === 'unknown') ? [] : key.split('-');
+    var year = parts[0] || null;
+    var month = parts.length >= 2 ? parts[0] + '-' + parts[1] : null;
+    function chip(k, text) {
+      return "<button type='button' class='chip" + (k === key ? ' active' : '') +
+        "' data-key='" + k + "'>" + esc(text) + "</button>";
+    }
+    var years = [chip('all', DATA.labels.all)];
+    Object.keys(DATA.tree).forEach(function (y) { years.push(chip(y, y)); });
+    if (DATA.slices.unknown) {
+      years.push(chip('unknown', DATA.labels.unknown + ' (' +
+        DATA.slices.unknown.kpis.total + ')'));
+    }
+    set('f-years', years.join(''));
+    set('f-months', (year && DATA.tree[year])
+      ? Object.keys(DATA.tree[year]).map(function (m) {
+          return chip(m, DATA.labels[m]); }).join('') : '');
+    set('f-days', (month && year && DATA.tree[year] && DATA.tree[year][month])
+      ? DATA.tree[year][month].map(function (d) {
+          return chip(d, d.split('-')[2]); }).join('') : '');
+  }
+
+  // Build every region's HTML BEFORE touching the DOM, so a malformed payload
+  // throws while the page is still showing its server-rendered content instead of
+  // leaving it half-updated.
+  function buildPatch(s) {
+    var k = s.kpis, lb = s.leaderboards, bl = s.backlog, patch = {};
+    patch['r-tiles'] = "<div class='tiles'>" +
+      tile('Total incidents', k.total) + tile('Open', k.open_count) +
+      tile('Closed', k.by_status.Closed || 0) + tile('New this run', k.new_this_run) +
+      tile('Updated this run', k.updated_this_run) +
+      tile('Avg sentiment', k.avg_sentiment) + "</div>";
+    patch['r-status'] = bars(pairsDesc(k.by_status), P.brand_deep);
+    patch['r-monthly-bars'] = bars(s.periods.month.map(function (r) {
+      return [r.period, r.opened]; }), P.brand);
+    patch['r-category'] = bars(lb.category_mix, P.brand);
+    patch['r-severity'] = bars(lb.severity_mix, P.brand_deep);
+    patch['r-reason'] = bars(lb.reason_mix, P.warm);
+    patch['r-client'] = bars(lb.client_mix, P.brand);
+    patch['r-week'] = periodTable(s.periods.week);
+    patch['r-month'] = periodTable(s.periods.month);
+    patch['r-year'] = periodTable(s.periods.year);
+    patch['r-creators'] = bars(lb.creators, P.brand);
+    patch['r-resolvers'] = bars(lb.resolvers, P.warm);
+    patch['r-discoverers'] = bars(lb.discoverers, P.brand_deep);
+    patch['r-troublemakers'] = table(['Individual', 'Marks', 'Weighted', 'Reasons'],
+      lb.troublemakers.map(function (t) {
+        return [t.individual, t.marks, t.weighted, reasonsText(t)]; }),
+      'None recorded.');
+    patch['r-effort'] = table(['Person', 'Score', 'Quality', 'Volume', 'Recurrence'],
+      s.effort.map(function (e) {
+        return [e.person, e.score, e.quality, e.volume, e.recurrence]; }),
+      'No closed incidents in this period.');
+    patch['r-bl-tiles'] = "<div class='tiles'>" + tile('Open incidents', bl.open_count) + "</div>";
+    patch['r-bl-oldest'] = table(
+      ['Incident', 'Age (d)', 'Status', 'Category', 'Severity', 'Assignee', 'Client'],
+      bl.oldest.map(function (o) {
+        return [o.incident_id, o.age_days, o.status, o.category, o.severity,
+                o.assigned_to, o.client_name]; }),
+      'Nothing open.');
+    patch['r-bl-category'] = bars(bl.by_category, P.brand);
+    patch['r-bl-severity'] = bars(bl.by_severity, P.brand_deep);
+    patch['r-bl-assignee'] = bars(bl.by_assignee, P.warm);
+    patch['r-bl-client'] = bars(bl.by_client, P.brand);
+    patch['r-changes'] = table(['Incident', 'Field', 'Old', 'New', 'Detected'],
+      s.change_log.map(function (c) {
+        return [c.incident_id, c.field, c.old, c.new, c.detected_at]; }),
+      'No changes recorded.');
+    return patch;
+  }
+
+  function render(key) {
+    var s = DATA.slices[key];
+    if (!s) return;
+    var patch = buildPatch(s);          // may throw - nothing written yet
+    Object.keys(patch).forEach(function (id) { set(id, patch[id]); });
+    showDetails(s.incident_ids);
+    set('r-crumb', 'Showing <strong>' + esc(DATA.labels[key] || key) + '</strong>');
+    chips(key);
+  }
+
+  var bar = document.getElementById('fbar');
+  if (!bar) return;
+  try {
+    render('all');
+  } catch (e) {
+    // Leave the server-rendered All-time content exactly as it is and keep the bar
+    // hidden, rather than showing a half-rendered dashboard.
+    return;
+  }
+  bar.hidden = false;
+  bar.addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== bar && !(t.tagName === 'BUTTON' && t.getAttribute('data-key'))) {
+      t = t.parentNode;
+    }
+    if (t && t.getAttribute && t.getAttribute('data-key')) {
+      render(t.getAttribute('data-key'));
+    }
+  });
+})();
+</script>
+"""
+
+
 def _methodology(ctx):
     w = ctx["weights"]
     # Escape the VALUES too: weights come from user-editable config (arbitrary JSON,
@@ -75,6 +286,19 @@ def _methodology(ctx):
     reported. Instead, an incident is <strong>open</strong> when its status is present and not
     <em>Closed</em>, and its <strong>age</strong> is today ({escape(ctx['today'])}) minus its
     created date. Backlog counts group open incidents by category, severity, assignee and client.</p>
+    <h3>Date filters</h3>
+    <p>The chips at the top narrow every number on this page by the incident's
+    <strong>created date</strong>. Three consequences are worth knowing:</p>
+    <ul>
+    <li>Effort scores are <strong>window-relative</strong>: they are normalised across the
+    people present in the selected period, so a person's score changes as you filter. It
+    shows relative standing inside that window, not an absolute rating.</li>
+    <li>Backlog age is still <strong>measured from today</strong> ({escape(ctx['today'])}).
+    The filter chooses which incidents were <em>created</em> in the window; it does not
+    pretend to rewind the clock.</li>
+    <li>"New this run" and "Updated this run" always refer to the most recent scrape, counted
+    only over the incidents inside the selected window.</li>
+    </ul>
     """
 
 def _narrative(value, missing) -> str:
@@ -150,6 +374,22 @@ def render(context) -> str:
     .inc{{margin:6px 0;background:{p['surface_2']}}}
     .chart .bl{{font-size:11px;fill:{p['text']}}} .chart .bv{{font-size:11px;fill:{p['muted']}}}
     footer{{margin-top:24px;color:{p['muted']};font-size:11px;border-top:1px solid {p['border']};padding-top:10px}}
+    .fbar{{position:sticky;top:0;z-index:6;background:{p['surface']};border:1px solid {p['border']};
+      border-radius:10px;padding:8px 10px;margin-bottom:10px;
+      box-shadow:0 1px 3px rgba(30,37,54,.06)}}
+    .frow{{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0}}
+    .frow:empty{{display:none}}
+    .chip{{font:inherit;font-size:12px;font-weight:600;color:{p['brand']};cursor:pointer;
+      background:{p['surface_2']};border:1px solid {p['border']};border-radius:999px;
+      padding:3px 10px}}
+    .chip:hover{{border-color:{p['brand']}}}
+    .chip.active{{background:{p['brand']};border-color:{p['brand']};color:#fff}}
+    .fcrumb{{color:{p['muted']};font-size:12px;margin-top:4px}}
+    .tile{{box-shadow:0 1px 3px rgba(30,37,54,.06)}}
+    .tile:hover{{border-color:{p['brand']}}}
+    details{{box-shadow:0 1px 2px rgba(30,37,54,.04)}}
+    tbody tr:hover{{background:{p['surface_2']}}}
+    h1{{letter-spacing:-.01em}}
     """
     tm_rows = [[t["individual"], t["marks"], t["weighted"],
                 ", ".join(f"{r}×{n}" for r, n in t["reasons"].items())]
@@ -163,54 +403,79 @@ def render(context) -> str:
     pseudo = ("<span class='sub'>Client names pseudonymized.</span>"
               if context["pseudonymized"] else "")
 
-    overview = f"""<div class="tiles">
+    overview = _region('r-tiles', f"""<div class="tiles">
 {_tile('Total incidents', k['total'])}
 {_tile('Open', k['open_count'])}
 {_tile('Closed', k['by_status'].get('Closed', 0))}
 {_tile('New this run', k['new_this_run'])}
 {_tile('Updated this run', k['updated_this_run'])}
 {_tile('Avg sentiment', k['avg_sentiment'])}
-</div>
-<h3>Status mix</h3>{_bars(sorted(k['by_status'].items(), key=lambda kv: -kv[1]), p['brand_deep'])}"""
+</div>""") + "<h3>Status mix</h3>" + _region(
+        'r-status',
+        _bars(sorted(k['by_status'].items(), key=lambda kv: -kv[1]), p['brand_deep']))
 
-    trends = f"""<h3>Incidents opened — monthly</h3>
-{_bars([(r['period'], r['opened']) for r in context['periods']['month']], p['brand'])}
-<div class="cols">
-<div><h3>Most common categories</h3>{_bars(lb['category_mix'], p['brand'])}</div>
-<div><h3>Severity mix</h3>{_bars(lb['severity_mix'], p['brand_deep'])}</div>
-</div>
-<div class="cols">
-<div><h3>Most common fault reasons</h3>{_bars(lb['reason_mix'], p['warm'])}</div>
-<div><h3>Incidents by client</h3>{_bars(lb['client_mix'], p['brand'])}</div>
-</div>
-<h3>Weekly</h3>{_period_table(context['periods']['week'])}
-<h3>Monthly</h3>{_period_table(context['periods']['month'])}
-<h3>Yearly</h3>{_period_table(context['periods']['year'])}"""
+    trends = ("<h3>Incidents opened — monthly</h3>"
+              + _region('r-monthly-bars',
+                        _bars([(r['period'], r['opened'])
+                               for r in context['periods']['month']], p['brand']))
+              + "<div class='cols'>"
+              + f"<div><h3>Most common categories</h3>"
+                f"{_region('r-category', _bars(lb['category_mix'], p['brand']))}</div>"
+              + f"<div><h3>Severity mix</h3>"
+                f"{_region('r-severity', _bars(lb['severity_mix'], p['brand_deep']))}</div>"
+              + "</div><div class='cols'>"
+              + f"<div><h3>Most common fault reasons</h3>"
+                f"{_region('r-reason', _bars(lb['reason_mix'], p['warm']))}</div>"
+              + f"<div><h3>Incidents by client</h3>"
+                f"{_region('r-client', _bars(lb['client_mix'], p['brand']))}</div>"
+              + "</div>"
+              + f"<h3>Weekly</h3>"
+                f"{_region('r-week', _period_table(context['periods']['week']))}"
+              + f"<h3>Monthly</h3>"
+                f"{_region('r-month', _period_table(context['periods']['month']))}"
+              + f"<h3>Yearly</h3>"
+                f"{_region('r-year', _period_table(context['periods']['year']))}")
 
-    people = f"""<div class="cols">
-<div><h3>Top incident creators</h3>{_bars(lb['creators'], p['brand'])}</div>
-<div><h3>Top resolvers</h3>{_bars(lb['resolvers'], p['warm'])}</div>
-</div>
-<h3>Discovered by</h3>{_bars(lb['discoverers'], p['brand_deep'])}
-<h3>Troublemakers (marked at fault)</h3>
-{_table(['Individual','Marks','Weighted','Reasons'], tm_rows) if tm_rows else "<p class='muted'>None recorded.</p>"}
-<h3>Positive contributors (effort score)</h3>
-{_table(['Person','Score','Quality','Volume','Recurrence'], eff_rows) if eff_rows else "<p class='muted'>No closed incidents yet.</p>"}"""
+    people = ("<div class='cols'>"
+              + f"<div><h3>Top incident creators</h3>"
+                f"{_region('r-creators', _bars(lb['creators'], p['brand']))}</div>"
+              + f"<div><h3>Top resolvers</h3>"
+                f"{_region('r-resolvers', _bars(lb['resolvers'], p['warm']))}</div>"
+              + "</div>"
+              + f"<h3>Discovered by</h3>"
+                f"{_region('r-discoverers', _bars(lb['discoverers'], p['brand_deep']))}"
+              + "<h3>Troublemakers (marked at fault)</h3>"
+              + _region('r-troublemakers',
+                        _table(['Individual', 'Marks', 'Weighted', 'Reasons'], tm_rows)
+                        if tm_rows else "<p class='muted'>None recorded.</p>")
+              + "<h3>Positive contributors (effort score)</h3>"
+              + _region('r-effort',
+                        _table(['Person', 'Score', 'Quality', 'Volume', 'Recurrence'], eff_rows)
+                        if eff_rows
+                        else "<p class='muted'>No closed incidents in this period.</p>"))
 
-    backlog = f"""<div class="tiles">{_tile('Open incidents', bl['open_count'])}</div>
-<h3>Oldest open incidents (age in days)</h3>
-{_table(['Incident','Age (d)','Status','Category','Severity','Assignee','Client'], old_rows) if old_rows else "<p class='muted'>Nothing open.</p>"}
-<div class="cols">
-<div><h3>Open by category</h3>{_bars(bl['by_category'], p['brand'])}</div>
-<div><h3>Open by severity</h3>{_bars(bl['by_severity'], p['brand_deep'])}</div>
-</div>
-<div class="cols">
-<div><h3>Open by assignee</h3>{_bars(bl['by_assignee'], p['warm'])}</div>
-<div><h3>Open by client</h3>{_bars(bl['by_client'], p['brand'])}</div>
-</div>"""
+    backlog = (_region('r-bl-tiles',
+                       f"<div class='tiles'>{_tile('Open incidents', bl['open_count'])}</div>")
+               + "<h3>Oldest open incidents (age in days)</h3>"
+               + _region('r-bl-oldest',
+                         _table(['Incident', 'Age (d)', 'Status', 'Category', 'Severity',
+                                 'Assignee', 'Client'], old_rows)
+                         if old_rows else "<p class='muted'>Nothing open.</p>")
+               + "<div class='cols'>"
+               + f"<div><h3>Open by category</h3>"
+                 f"{_region('r-bl-category', _bars(bl['by_category'], p['brand']))}</div>"
+               + f"<div><h3>Open by severity</h3>"
+                 f"{_region('r-bl-severity', _bars(bl['by_severity'], p['brand_deep']))}</div>"
+               + "</div><div class='cols'>"
+               + f"<div><h3>Open by assignee</h3>"
+                 f"{_region('r-bl-assignee', _bars(bl['by_assignee'], p['warm']))}</div>"
+               + f"<div><h3>Open by client</h3>"
+                 f"{_region('r-bl-client', _bars(bl['by_client'], p['brand']))}</div>"
+               + "</div>")
 
-    changes = (_table(['Incident','Field','Old','New','Detected'], chg_rows)
-               if chg_rows else "<p class='muted'>No changes recorded.</p>")
+    changes = _region('r-changes',
+                      _table(['Incident', 'Field', 'Old', 'New', 'Detected'], chg_rows)
+                      if chg_rows else "<p class='muted'>No changes recorded.</p>")
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -221,6 +486,7 @@ def render(context) -> str:
 <div class="sub">Generated {escape(friendly_stamp(context['generated_at']))} · v{escape(context['version'])}
 · scope {escape(context.get('scope_label') or 'All time')}
 · <span class="banner">INTERNAL ONLY</span> {pseudo}</div></header>
+{_FILTER_BAR}
 <nav><a href="#overview">Overview</a><a href="#trends">Trends</a><a href="#people">People</a>
 <a href="#backlog">Backlog</a><a href="#changes">Changes</a>
 <a href="#methodology">Methodology</a><a href="#details">Details</a></nav>
@@ -230,9 +496,12 @@ def render(context) -> str:
 {_section('backlog', 'Backlog & bottlenecks', backlog, True)}
 {_section('changes', 'Recent changes', changes, False)}
 {_section('methodology', 'How these numbers are calculated', _methodology(context), False)}
-{_section('details', 'Incident details', _details_section(context['records']), False)}
+{_section('details', 'Incident details', _region('r-details', _details_section(context['records'])), False)}
 <footer>Contoso Incident Report Scraper · internal use only · offline-generated.</footer>
-</div></body></html>"""
+</div>
+<script type="application/json" id="slice-data">{dumps_for_script(_slice_payload(context))}</script>
+{_FILTER_JS}
+</body></html>"""
 
 def write_html(path, context) -> None:
     Path(path).write_text(render(context), encoding="utf-8")
