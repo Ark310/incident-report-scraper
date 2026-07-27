@@ -106,3 +106,20 @@ def test_empty_narrative_fields_say_what_is_missing():
     assert "No description recorded" in html
     assert "No initial review recorded" in html
     assert "No resolution recorded" in html
+
+def test_no_details_wording_comes_from_the_shared_constant():
+    """Guards against the wording drifting: the report must build its message from
+    faults.NO_DETAILS, not retype it. Without this, editing the constant (e.g. when
+    Task 6 wires it into the Excel) would silently desync the two surfaces."""
+    from incident_scraper.report.faults import NO_DETAILS
+    from incident_scraper.report.html_dashboard import _details_section
+    rec = {"incident_id": "9", "title": "T", "description": "d",
+           "fault_details": [], "sentiment": {"overall": 0.0, "label": "neutral"}}
+    assert NO_DETAILS in _details_section([rec])
+
+def test_incident_blocks_carry_their_incident_id_for_slice_filtering():
+    """data-inc is load-bearing for Task 8's per-slice show/hide, so pin it here."""
+    from incident_scraper.report.html_dashboard import _details_section
+    rec = {"incident_id": "41", "title": "T", "description": "d",
+           "fault_details": [], "sentiment": {"overall": 0.0, "label": "neutral"}}
+    assert "data-inc='41'" in _details_section([rec])

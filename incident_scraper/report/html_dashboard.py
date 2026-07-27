@@ -7,7 +7,7 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 from .brand import PALETTE, FONT_STACK
-from .faults import real_faults
+from .faults import NO_DETAILS, real_faults
 
 def _bars(pairs, color, width=520, bar_h=22, gap=8, label_w=170):
     pairs = list(pairs)
@@ -98,7 +98,7 @@ def _details_section(records):
                    f.get("reason"), f.get("comment")] for f in real_faults(r)]
         fault_html = (_table(["Individual", "Marked by", "Fault", "Reason", "Comment"], faults)
                       if faults else
-                      "<p class='muted'>No incident details recorded for this incident.</p>")
+                      f"<p class='muted'>{NO_DETAILS} for this incident.</p>")
         out.append(
             f"<details class='inc' data-inc='{escape(str(r.get('incident_id')))}'>"
             f"<summary>#{escape(str(r.get('incident_id')))} — "
