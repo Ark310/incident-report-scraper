@@ -72,10 +72,15 @@ def label_for(key: str) -> str:
 
 def available_tree(output_dir) -> dict[str, dict[str, list[str]]]:
     """The chip tree present in the scrape store, for the GUI scope selector.
-    Returns {} on any read problem so the GUI degrades to All-time-only rather
-    than failing to launch."""
+
+    Only the store READ is guarded: an unreadable store returns {} so the GUI
+    degrades to All-time-only rather than failing to launch. The aggregation below
+    is pure and must never raise for well-formed input, so it stays outside the
+    guard — wrapping it too would turn a future bug into a silent "no data".
+    """
+    from .store_reader import load_records
     try:
-        from .store_reader import load_records
-        return slice_tree(build_slice_index(load_records(output_dir)))
+        records = load_records(output_dir)
     except Exception:
         return {}
+    return slice_tree(build_slice_index(records))

@@ -1,3 +1,5 @@
+import pytest
+
 from incident_scraper.analysis import slices as s
 
 
@@ -66,5 +68,31 @@ def test_available_tree_reads_the_store(tmp_path):
     assert s.available_tree(tmp_path) == {"2026": {"2026-07": ["2026-07-22"]}}
 
 
-def test_available_tree_degrades_to_empty_when_the_store_is_unreadable(tmp_path):
+def test_available_tree_returns_empty_when_nothing_has_been_scraped(tmp_path):
+    # A missing data/ directory is NOT an error: store_reader.load_records guards
+    # with `if data_dir.exists()` and returns [], so this is the "nothing scraped
+    # yet" path. It does not exercise the failure path — see the next two tests.
     assert s.available_tree(tmp_path / "does-not-exist") == {}
+
+
+def test_available_tree_degrades_to_empty_when_the_store_read_raises(monkeypatch):
+    # The real failure path: force the read to raise and assert the GUI still gets
+    # {} instead of an exception at launch.
+    from incident_scraper.analysis import store_reader
+
+    def boom(_output_dir):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(store_reader, "load_records", boom)
+    assert s.available_tree("anywhere") == {}
+
+
+def test_available_tree_does_not_swallow_bugs_in_the_pure_aggregation(monkeypatch):
+    # Only the store read is guarded. A defect in the pure computation must surface
+    # rather than being silently reported to the user as "no data".
+    def boom(_records):
+        raise RuntimeError("aggregation bug")
+
+    monkeypatch.setattr(s, "build_slice_index", boom)
+    with pytest.raises(RuntimeError):
+        s.available_tree("anywhere")
