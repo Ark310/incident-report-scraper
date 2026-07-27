@@ -134,3 +134,14 @@ def test_report_header_shows_date_and_time(tmp_path):
     out = _store(tmp_path, "2026-07-22")
     build_report(out, generated_at="2026-07-27T10:54:11")
     assert "Mon 27 Jul 2026, 10:54 AM" in (out / "report.html").read_text(encoding="utf-8")
+
+
+def test_empty_scope_message_is_console_safe(tmp_path):
+    """The CLI prints this via print(); a non-ASCII character raises
+    UnicodeEncodeError under a legacy console code page (e.g. cp437), turning a
+    clean 'Error: ...' + exit 2 into a traceback + exit 1."""
+    from incident_scraper.report_build import build_report, EmptyScopeError
+    out = _store(tmp_path, "2026-07-22")
+    with pytest.raises(EmptyScopeError) as exc:
+        build_report(out, generated_at="2026-07-27T10:54:11", scope="2015-01")
+    str(exc.value).encode("cp437")     # raises UnicodeEncodeError if not console-safe

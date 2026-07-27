@@ -46,8 +46,11 @@ def build_report(output_dir, *, generated_at, version=None,
         change_log = [e for e in change_log if str(e.get("incident_id")) in keep]
 
     if not records:
+        # ASCII only: this message reaches print() in main(), and an em dash
+        # crashes under a legacy console code page (e.g. cp437) with a
+        # UnicodeEncodeError instead of the intended clean error + exit 2.
         raise EmptyScopeError(
-            f"No incidents created in {scope_label} — nothing to report.")
+            f"No incidents created in {scope_label} - nothing to report.")
 
     if pseudonymize:
         mapping = _ps.build_map(records)
