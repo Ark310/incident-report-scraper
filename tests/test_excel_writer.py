@@ -1,7 +1,12 @@
 from openpyxl import load_workbook
 from incident_scraper.report.excel_writer import write_workbook
 
-def _ctx():
+def _ctx(records):
+    from incident_scraper.report.context import build_context
+    return build_context(records, [], generated_at="2026-07-27T10:54:11",
+                         version="1.1.0", pseudonymized=False, today="2026-07-27")
+
+def _full_ctx():
     rec = {"incident_id": "101", "portal_id": "10001", "title": "T-101",
            "client_name": "Sample Client A", "status": "Review", "assigned_to": None,
            "severity": "Minor", "category": "Policy Breach", "discovered_by": "CSQA",
@@ -43,7 +48,7 @@ def _ctx():
 
 def test_workbook_sheets_and_content(tmp_path):
     out = tmp_path / "incidents.xlsx"
-    write_workbook(out, _ctx())
+    write_workbook(out, _full_ctx())
     wb = load_workbook(out)
     for s in ["Cover", "Raw Incidents", "Fault Details", "People", "Trends", "Backlog",
               "Weekly", "Monthly", "Yearly", "Sentiment", "Methodology", "Change Log"]:
@@ -60,3 +65,78 @@ def test_workbook_sheets_and_content(tmp_path):
     meth = " ".join(str(c.value) for row in wb["Methodology"].iter_rows() for c in row if c.value)
     assert "quality" in meth and "0.45" in meth
     assert wb["Fault Details"].cell(row=2, column=1).value == "101"
+
+
+def _rec_with(**kw):
+    base = {"incident_id": "1", "portal_id": "P1", "title": "T", "client_name": "C",
+            "status": "Closed", "severity": "Minor", "category": "Policy Breach",
+            "discovered_by": "CSQA", "assigned_to": "R", "created_date": "2026-01-05",
+            "created_by": "C1", "updated_by": "R", "description": "",
+            "initial_review_results": "", "resolution_immediate_actions": "",
+            "fault_details": [], "sentiment": {"overall": 0.0, "label": "neutral"}}
+    base.update(kw)
+    return base
+
+
+def test_raw_incidents_includes_the_narrative_columns(tmp_path):
+    from openpyxl import load_workbook
+    from incident_scraper.report.excel_writer import write_workbook
+    ctx = _ctx([_rec_with(description="the problem",
+                          resolution_immediate_actions="the fix")])
+    p = tmp_path / "w.xlsx"
+    write_workbook(p, ctx)
+    ws = load_workbook(p)["Raw Incidents"]
+    headers = [c.value for c in ws[1]]
+    for col in ("description", "initial_review_results", "resolution_immediate_actions"):
+        assert col in headers
+    row = {h: ws.cell(row=2, column=i + 1).value for i, h in enumerate(headers)}
+    assert row["description"] == "the problem"
+    assert row["resolution_immediate_actions"] == "the fix"
+
+
+def test_narrative_details_sheet_flags_missing_text(tmp_path):
+    from openpyxl import load_workbook
+    from incident_scraper.report.excel_writer import write_workbook
+    ctx = _ctx([_rec_with(incident_id="1", description="has text"),
+                _rec_with(incident_id="2")])
+    p = tmp_path / "w.xlsx"
+    write_workbook(p, ctx)
+    ws = load_workbook(p)["Narrative Details"]
+    headers = [c.value for c in ws[1]]
+    assert headers == ["incident_id", "title", "description",
+                       "initial_review_results", "resolution_immediate_actions",
+                       "has_details"]
+    rows = {ws.cell(row=r, column=1).value: ws.cell(row=r, column=6).value
+            for r in (2, 3)}
+    assert rows["1"] == "yes"
+    assert rows["2"] == "no"
+    assert ws.cell(row=3, column=3).value == "No description recorded"
+
+
+def test_fault_details_replaces_blank_rows_with_one_explicit_row(tmp_path):
+    from openpyxl import load_workbook
+    from incident_scraper.report.excel_writer import write_workbook
+    blank = _rec_with(incident_id="1", fault_details=[
+        {"individual": "", "marked_by": "", "fault": "", "reason": "", "comment": ""},
+        {"individual": "", "marked_by": "", "fault": "", "reason": "", "comment": ""}])
+    real = _rec_with(incident_id="2", fault_details=[
+        {"individual": "Person One", "marked_by": "Mgr", "fault": "Yes",
+         "reason": "Negligence", "comment": "c"}])
+    p = tmp_path / "w.xlsx"
+    write_workbook(p, _ctx([blank, real]))
+    ws = load_workbook(p)["Fault Details"]
+    rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+    assert len(rows) == 2                      # two blank rows collapse into one
+    by_id = {r[0]: r for r in rows}
+    assert by_id["1"][1] == "No incident details recorded"
+    assert by_id["2"][1] == "Person One"
+
+
+def test_incident_with_no_fault_rows_at_all_also_gets_the_explicit_row(tmp_path):
+    from openpyxl import load_workbook
+    from incident_scraper.report.excel_writer import write_workbook
+    p = tmp_path / "w.xlsx"
+    write_workbook(p, _ctx([_rec_with(incident_id="7", fault_details=[])]))
+    ws = load_workbook(p)["Fault Details"]
+    rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+    assert rows == [["7", "No incident details recorded", None, None, None, None]]
