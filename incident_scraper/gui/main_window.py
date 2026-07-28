@@ -1,16 +1,38 @@
-"""Main window: one-click scrape -> report over the Plan 1/2 pipeline."""
+"""Main window: a two-pane scrape/report console over the Plan 1/2 pipeline.
+
+Left pane  = what to do (credentials, report scope, actions, progress).
+Right pane = what is happening (the live per-incident log).
+Bottom bar = what already exists (the last report, openable immediately).
+"""
 from __future__ import annotations
 import os
-from PySide6.QtCore import Qt, QThread
+import re
+from html import escape
+
+from PySide6.QtCore import Qt, QThread, QTimer, QElapsedTimer
 from PySide6.QtGui import QPixmap, QIcon
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-                               QPushButton, QProgressBar, QPlainTextEdit, QMessageBox)
+                               QPushButton, QProgressBar, QPlainTextEdit, QMessageBox,
+                               QSplitter, QGroupBox, QRadioButton, QComboBox, QFrame,
+                               QButtonGroup)
 
 import incident_scraper
 from .. import appconfig, theme
+from ..analysis import slices as _slices
 from ..creds import load_credentials
+from .lastreport import read_last_report
 from .settings_dialog import SettingsDialog
 from .worker import ReportWorker
+
+# The live log marks each incident with " -> <outcome>" (ASCII, so a legacy Windows
+# console code page cannot raise UnicodeEncodeError on it). Colour follows that marker.
+_OUTCOME_RE = re.compile(r"-> (new|updated|unchanged|failed)\b")
+_OUTCOME_COLOURS = {"new": "#1f7a4d", "updated": "#8a5a12",
+                    "unchanged": "#6b7480", "failed": "#a32222"}
+_STATUS = {"idle": ("Idle", "#6b7480"), "running": ("Running", "#8a5a12"),
+           "done": ("Done", "#1f7a4d"), "failed": ("Failed", "#a32222")}
+_ZERO_COUNTS = "new 0 · updated 0 · unchanged 0 · failed 0"
+
 
 def _load_credentials_safe():
     try:
@@ -18,108 +40,332 @@ def _load_credentials_safe():
     except Exception:
         return None
 
+
 def _open_path(p: str):
     try:
         os.startfile(p)  # Windows
     except Exception:
         pass
 
+
+def _colour_for(msg: str):
+    m = _OUTCOME_RE.search(msg)
+    return _OUTCOME_COLOURS.get(m.group(1)) if m else None
+
+
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, cfg: dict | None = None):
         super().__init__()
         self.setWindowTitle("Contoso Incident Report Scraper")
         ico = theme.asset_path("incident_icon.ico")
         if ico:
             self.setWindowIcon(QIcon(str(ico)))
-        self.cfg = appconfig.load()
+        # cfg is injectable so tests can point output_dir at a tmp_path rather than
+        # at whatever happens to live in ~/.contoso.
+        self.cfg = cfg if cfg is not None else appconfig.load()
         self._thread = None
         self._worker = None
         self._last = {}
+        self._tree = {}
+        self._elapsed = QElapsedTimer()
+        self._tick = QTimer(self)
+        self._tick.setInterval(1000)
+        self._tick.timeout.connect(self._update_elapsed)
 
-        central = QWidget(); self.setCentralWidget(central)
+        central = QWidget()
+        self.setCentralWidget(central)
         root = QVBoxLayout(central)
+        root.setContentsMargins(12, 12, 12, 12)
+        root.setSpacing(10)
 
-        # header
+        root.addLayout(self._build_header())
+        split = QSplitter(Qt.Horizontal)
+        split.addWidget(self._build_left())
+        split.addWidget(self._build_right())
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([340, 600])
+        root.addWidget(split, 1)
+        root.addWidget(self._build_bottom())
+
+        self.resize(980, 620)
+        self.setMinimumSize(820, 520)
+        self._restore_geometry()
+        self.refresh_creds_status()
+        self.refresh_scope_options()
+        self.refresh_last_report()
+        self._set_status("idle")
+
+        if self.cfg.get("open_last_on_startup"):
+            target = self._last.get("html")
+            if target:                  # nothing generated yet -> skip silently
+                _open_path(target)
+
+    # ---------- construction ----------
+
+    def _build_header(self):
         header = QHBoxLayout()
         logo = theme.asset_path("contoso_logo.png")
         if logo:
-            lbl = QLabel(); lbl.setPixmap(QPixmap(str(logo)).scaledToHeight(26, Qt.SmoothTransformation))
+            lbl = QLabel()
+            lbl.setPixmap(QPixmap(str(logo)).scaledToHeight(26, Qt.SmoothTransformation))
             header.addWidget(lbl)
-        title = QLabel("Contoso Incident Report Scraper"); title.setStyleSheet("font-size:16px;font-weight:bold;")
+        title = QLabel("Contoso Incident Report Scraper")
+        title.setObjectName("H1")
         header.addWidget(title)
-        self.version_pill = QLabel(f"v{incident_scraper.APP_VERSION}"); self.version_pill.setObjectName("Pill")
+        self.version_pill = QLabel(f"v{incident_scraper.APP_VERSION}")
+        self.version_pill.setObjectName("Pill")
         header.addWidget(self.version_pill)
         header.addStretch(1)
-        gear = QPushButton("⚙ Settings"); gear.clicked.connect(self.open_settings)
+        self.status_chip = QLabel()
+        header.addWidget(self.status_chip)
+        gear = QPushButton("Settings")
+        gear.clicked.connect(self.open_settings)
         header.addWidget(gear)
-        root.addLayout(header)
+        return header
 
-        self.creds_label = QLabel(); root.addWidget(self.creds_label)
+    def _build_left(self):
+        left = QWidget()
+        lay = QVBoxLayout(left)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
 
-        controls = QHBoxLayout()
-        self.run_btn = QPushButton("Run scrape + report"); self.run_btn.setObjectName("PrimaryButton")
+        self.creds_label = QLabel()
+        self.creds_label.setWordWrap(True)
+        lay.addWidget(self.creds_label)
+
+        scope = QGroupBox("Report scope")
+        sl = QVBoxLayout(scope)
+        self.rb_all = QRadioButton("All time")
+        self.rb_all.setChecked(True)
+        self.rb_year = QRadioButton("Year")
+        self.rb_month = QRadioButton("Month")
+        self.rb_day = QRadioButton("Day")
+        # Each radio button below ends up parented to its own row widget (so it can
+        # sit beside its combo), which defeats Qt's same-parent auto-exclusivity.
+        # An explicit QButtonGroup keeps all four mutually exclusive regardless of
+        # which widget each one is parented to.
+        self._scope_group = QButtonGroup(self)
+        for rb in (self.rb_all, self.rb_year, self.rb_month, self.rb_day):
+            self._scope_group.addButton(rb)
+        self.year_combo = QComboBox()
+        self.month_combo = QComboBox()
+        self.day_combo = QComboBox()
+        self.year_combo.currentIndexChanged.connect(self._on_year_changed)
+        self.month_combo.currentIndexChanged.connect(self._on_month_changed)
+        sl.addWidget(self.rb_all)
+        for rb, combo in ((self.rb_year, self.year_combo),
+                          (self.rb_month, self.month_combo),
+                          (self.rb_day, self.day_combo)):
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.addWidget(rb)
+            rl.addWidget(combo, 1)
+            sl.addWidget(row)
+        self.scope_hint = QLabel("Scopes the report and the Excel. Scraping always "
+                                 "covers every incident.")
+        self.scope_hint.setWordWrap(True)
+        self.scope_hint.setObjectName("Hint")
+        sl.addWidget(self.scope_hint)
+        lay.addWidget(scope)
+
+        self.run_btn = QPushButton("Run scrape + report")
+        self.run_btn.setObjectName("PrimaryButton")
         self.run_btn.clicked.connect(lambda: self.start(do_report=True))
-        controls.addWidget(self.run_btn)
         self.report_btn = QPushButton("Build report only")
         self.report_btn.clicked.connect(lambda: self.start(do_report=True, do_scrape=False))
-        controls.addWidget(self.report_btn)
-        controls.addStretch(1)
-        root.addLayout(controls)
+        lay.addWidget(self.run_btn)
+        lay.addWidget(self.report_btn)
 
-        self.progress = QProgressBar(); self.progress.setRange(0, 100); self.progress.setValue(0)
-        root.addWidget(self.progress)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        lay.addWidget(self.progress)
+        self.counts_label = QLabel(_ZERO_COUNTS)
+        self.counts_label.setObjectName("Hint")
+        lay.addWidget(self.counts_label)
+        self.elapsed_label = QLabel("")
+        self.elapsed_label.setObjectName("Hint")
+        lay.addWidget(self.elapsed_label)
+        lay.addStretch(1)
+        return left
 
-        self.log = QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(2000)
-        root.addWidget(self.log, 1)
+    def _build_right(self):
+        right = QWidget()
+        lay = QVBoxLayout(right)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        head = QHBoxLayout()
+        cap = QLabel("Live log")
+        cap.setObjectName("H2")
+        head.addWidget(cap)
+        head.addStretch(1)
+        clear = QPushButton("Clear")
+        clear.clicked.connect(lambda: self.log.clear())
+        head.addWidget(clear)
+        lay.addLayout(head)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(5000)
+        self.log.setObjectName("LogPane")
+        lay.addWidget(self.log, 1)
+        return right
 
-        opens = QHBoxLayout()
-        self.open_xlsx_btn = QPushButton("Open Excel"); self.open_xlsx_btn.setEnabled(False)
-        self.open_xlsx_btn.clicked.connect(lambda: _open_path(self._last.get("xlsx", "")))
-        self.open_html_btn = QPushButton("Open HTML report"); self.open_html_btn.setEnabled(False)
+    def _build_bottom(self):
+        bar = QFrame()
+        bar.setObjectName("Card")
+        lay = QHBoxLayout(bar)
+        self.last_label = QLabel()
+        self.last_label.setWordWrap(True)
+        lay.addWidget(self.last_label, 1)
+        self.open_html_btn = QPushButton("Open dashboard")
         self.open_html_btn.clicked.connect(lambda: _open_path(self._last.get("html", "")))
-        opens.addWidget(self.open_xlsx_btn); opens.addWidget(self.open_html_btn); opens.addStretch(1)
-        root.addLayout(opens)
+        self.open_xlsx_btn = QPushButton("Open Excel")
+        self.open_xlsx_btn.clicked.connect(lambda: _open_path(self._last.get("xlsx", "")))
+        self.open_dir_btn = QPushButton("Open folder")
+        self.open_dir_btn.clicked.connect(lambda: _open_path(self._last.get("dir", "")))
+        for b in (self.open_html_btn, self.open_xlsx_btn, self.open_dir_btn):
+            lay.addWidget(b)
+        return bar
 
-        self.resize(760, 560)
-        self.refresh_creds_status()
+    # ---------- state ----------
+
+    def output_dir(self) -> str:
+        return self.cfg.get("output_dir", "output")
+
+    def _set_status(self, key):
+        text, colour = _STATUS[key]
+        self.status_chip.setText(text)
+        self.status_chip.setStyleSheet(
+            f"color:{colour};border:1px solid {colour};border-radius:9px;"
+            f"padding:1px 8px;font-size:11px;font-weight:bold;")
 
     def refresh_creds_status(self):
-        ok = _load_credentials_safe() is not None
-        if ok:
-            self.creds_label.setText("✓ Using saved portal credentials.")
+        if _load_credentials_safe() is not None:
+            self.creds_label.setText("Using saved portal credentials.")
             self.run_btn.setEnabled(True)
         else:
-            self.creds_label.setText("⚠ No portal credentials found — open ⚙ Settings to enter them.")
+            self.creds_label.setText(
+                "No portal credentials found - open Settings to enter them.")
             self.run_btn.setEnabled(False)
+
+    def refresh_scope_options(self):
+        """Populate the scope combos from the scrape store. Degrades to
+        All-time-only when the store is missing or unreadable."""
+        self._tree = _slices.available_tree(self.output_dir())
+        self.year_combo.blockSignals(True)
+        self.year_combo.clear()
+        for year in self._tree:
+            self.year_combo.addItem(year, year)
+        self.year_combo.blockSignals(False)
+        has = bool(self._tree)
+        for rb in (self.rb_year, self.rb_month, self.rb_day):
+            rb.setEnabled(has)
+        if not has:
+            self.rb_all.setChecked(True)
+            self.month_combo.clear()
+            self.day_combo.clear()
+            self.scope_hint.setText("Run a scrape first to scope by date.")
+            return
+        self.year_combo.setCurrentIndex(self.year_combo.count() - 1)
+        self._on_year_changed()
+
+    def _on_year_changed(self, *_):
+        year = self.year_combo.currentData()
+        months = (self._tree.get(year) or {}) if year else {}
+        self.month_combo.blockSignals(True)
+        self.month_combo.clear()
+        for key in months:
+            self.month_combo.addItem(_slices.label_for(key), key)
+        self.month_combo.blockSignals(False)
+        if self.month_combo.count():
+            self.month_combo.setCurrentIndex(self.month_combo.count() - 1)
+        self._on_month_changed()
+
+    def _on_month_changed(self, *_):
+        year = self.year_combo.currentData()
+        month = self.month_combo.currentData()
+        days = ((self._tree.get(year) or {}).get(month) or []) if (year and month) else []
+        self.day_combo.clear()
+        for key in days:
+            self.day_combo.addItem(_slices.label_for(key), key)
+        if self.day_combo.count():
+            self.day_combo.setCurrentIndex(self.day_combo.count() - 1)
+
+    def scope_key(self) -> str:
+        if self.rb_year.isChecked():
+            return self.year_combo.currentData() or "all"
+        if self.rb_month.isChecked():
+            return self.month_combo.currentData() or "all"
+        if self.rb_day.isChecked():
+            return self.day_combo.currentData() or "all"
+        return "all"
+
+    def refresh_last_report(self):
+        info = read_last_report(self.output_dir())
+        self._last = info or {}
+        if not info:
+            self.last_label.setText("No report generated yet.")
+            for b in (self.open_html_btn, self.open_xlsx_btn, self.open_dir_btn):
+                b.setEnabled(False)
+            return
+        bits = [f"Last report: <b>{escape(info['label'])}</b>"]
+        if info.get("records") is not None:
+            bits.append(f"{info['records']} incidents")
+        bits.append(f"scope {escape(info.get('scope_label') or 'All time')}")
+        self.last_label.setText(" · ".join(bits))
+        self.open_html_btn.setEnabled(bool(info.get("html")))
+        self.open_xlsx_btn.setEnabled(bool(info.get("xlsx")))
+        self.open_dir_btn.setEnabled(True)
 
     def open_settings(self):
         dlg = SettingsDialog(appconfig.load(), self)
         if dlg.exec():
             self.cfg = appconfig.load()
             self.refresh_creds_status()
+            self.refresh_scope_options()
+            self.refresh_last_report()
+
+    # ---------- logging ----------
 
     def _append(self, msg: str):
-        self.log.appendPlainText(msg)
+        bar = self.log.verticalScrollBar()
+        following = bar.value() >= bar.maximum() - 4
+        colour = _colour_for(msg)
+        if colour:
+            self.log.appendHtml(f"<span style='color:{colour}'>{escape(msg)}</span>")
+        else:
+            self.log.appendPlainText(msg)
+        if following:
+            bar.setValue(bar.maximum())
+
+    # ---------- run ----------
 
     def start(self, do_report=True, do_scrape=True):
         if self._thread:
             return
-        self.cfg = appconfig.load()
         self.progress.setValue(0)
-        self.open_xlsx_btn.setEnabled(False); self.open_html_btn.setEnabled(False)
-        self.run_btn.setEnabled(False); self.report_btn.setEnabled(False)
+        self.counts_label.setText(_ZERO_COUNTS)
+        self.elapsed_label.setText("00:00 elapsed")
+        self.run_btn.setEnabled(False)
+        self.report_btn.setEnabled(False)
+        self._set_status("running")
+        self._elapsed.restart()
+        self._tick.start()
         self._thread = QThread()
         self._worker = ReportWorker(
-            output_dir=self.cfg.get("output_dir", "output"),
+            output_dir=self.output_dir(),
             workers=int(self.cfg.get("workers", 4)),
             do_report=do_report, do_scrape=do_scrape,
             pseudonymize=bool(self.cfg.get("pseudonymize")),
             version=incident_scraper.APP_VERSION,
             weights=self.cfg.get("effort_weights"),
             reason_weights=self.cfg.get("reason_weights"),
-            sentiment_weights=self.cfg.get("sentiment_weights"))
-        # "Build report only" (do_scrape=False) rebuilds the report from the existing
-        # store without re-scraping the portal; "Run scrape + report" does both.
+            sentiment_weights=self.cfg.get("sentiment_weights"),
+            scope=self.scope_key())
+        # "Build report only" (do_scrape=False) rebuilds from the existing store
+        # without re-scraping the portal; "Run scrape + report" does both.
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._on_progress)
@@ -131,29 +377,51 @@ class MainWindow(QMainWindow):
     def _on_progress(self, done, total, stats=None):
         self.progress.setRange(0, max(1, total))
         self.progress.setValue(done)
+        if stats:
+            self.counts_label.setText(
+                " · ".join(f"{k} {stats.get(k, 0)}"
+                           for k in ("new", "updated", "unchanged", "failed")))
+
+    def _update_elapsed(self):
+        secs = self._elapsed.elapsed() // 1000
+        self.elapsed_label.setText(f"{secs // 60:02d}:{secs % 60:02d} elapsed")
 
     def _on_finished(self, result):
         summ = result.get("summary")
         if summ:
             self._append(f"Discovered {summ.get('discovered', 0)} | new {summ.get('new', 0)} | "
                          f"updated {summ.get('updated', 0)} | failed {summ.get('failed', 0)}")
-        rep = result.get("report") or {}
-        self._last = rep
-        self.open_xlsx_btn.setEnabled(bool(rep.get("xlsx")))
-        self.open_html_btn.setEnabled(bool(rep.get("html")))
+        self._set_status("done")
         self._teardown()
+        self.refresh_scope_options()
+        self.refresh_last_report()
 
     def _on_failed(self, msg):
         self._append(f"ERROR: {msg}")
         QMessageBox.warning(self, "Run failed", msg)
+        self._set_status("failed")
         self._teardown()
 
     def _teardown(self):
+        self._tick.stop()
         if self._thread:
-            self._thread.quit(); self._thread.wait()
-        self._thread = None; self._worker = None
-        self.run_btn.setEnabled(True); self.report_btn.setEnabled(True)
+            self._thread.quit()
+            self._thread.wait()
+        self._thread = None
+        self._worker = None
+        self.run_btn.setEnabled(True)
+        self.report_btn.setEnabled(True)
         self.refresh_creds_status()
+
+    # ---------- geometry ----------
+
+    def _restore_geometry(self):
+        geo = self.cfg.get("window_geometry")
+        if isinstance(geo, list) and len(geo) == 4:
+            try:
+                self.setGeometry(*[int(v) for v in geo])
+            except Exception:
+                pass
 
     def closeEvent(self, event):
         # Don't let the window close mid-run: the worker QThread is executing a
@@ -166,4 +434,11 @@ class MainWindow(QMainWindow):
                 "finish before closing.")
             event.ignore()
             return
+        try:
+            g = self.geometry()
+            cfg = appconfig.load()
+            cfg["window_geometry"] = [g.x(), g.y(), g.width(), g.height()]
+            appconfig.save(cfg)
+        except Exception:
+            pass
         event.accept()
