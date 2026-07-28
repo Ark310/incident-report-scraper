@@ -133,3 +133,37 @@ def test_exactly_one_line_is_logged_per_incident(tmp_path, caplog):
     counted = [r.getMessage() for r in caplog.records
                if re.match(r"^\[\d+/5\] #", r.getMessage())]
     assert len(counted) == 5
+    # Also bound the TOTAL, so a reinstated old-style duplicate warning (which would
+    # not match the counter regex) cannot slip past unnoticed.
+    phase_lines = [r.getMessage() for r in caplog.records
+                   if not re.match(r"^\[\d+/5\] #", r.getMessage())]
+    assert len(caplog.records) == 5 + len(phase_lines)
+    assert len(phase_lines) == 3, phase_lines      # discovering, discovered, scraping
+
+
+def test_a_non_viable_parse_logs_the_reason_not_an_exception_name(tmp_path, caplog):
+    """The two failure paths feed the same log call: a raised exception contributes its
+    class name, a viable-but-empty parse contributes 'empty/partial parse'. Both are
+    intentional - naming the real cause beats inventing an exception name."""
+    import asyncio
+    import logging
+    from incident_scraper.run import scrape
+
+    class Ops:
+        async def discover(self):
+            return [{"incident_id": "5", "title": "Ghost record"}]
+
+        async def detail(self, iid):
+            # Succeeds, but carries no detail-only field, so _is_viable() rejects it.
+            return {"title": "Ghost record", "fields": {}, "dropdowns": {},
+                    "textareas": {}, "faults": []}
+
+        async def close(self):
+            pass
+
+    with caplog.at_level(logging.INFO, logger="incident_scraper"):
+        summary = asyncio.run(scrape(tmp_path, "2026-07-27", portal_ops=Ops()))
+    assert summary["failed"] == 1
+    assert summary["failed_ids"] == ["5"]
+    assert any("[1/1] #5 Ghost record -> failed (empty/partial parse)" in r.getMessage()
+               for r in caplog.records)
