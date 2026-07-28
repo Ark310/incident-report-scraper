@@ -25,7 +25,11 @@ def install_log_bridge(emit_callable) -> logging.Handler:
     """Attach a handler forwarding incident_scraper log lines to emit_callable.
     Returns the handler so the caller can remove it later."""
     handler = _EmitHandler(emit_callable)
-    handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+    # Timestamped to match spec 7.1's sample line and the run log file's own format.
+    # Time only, no date: the pane is a live view of the run happening now, and the
+    # date is already on every line of the persisted log beside it.
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S"))
     lg = logging.getLogger("incident_scraper")
     lg.setLevel(logging.INFO)
     lg.addHandler(handler)

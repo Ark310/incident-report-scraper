@@ -10,6 +10,23 @@ def test_log_bridge_forwards_records():
     finally:
         logging.getLogger("incident_scraper").removeHandler(handler)
 
+
+def test_log_bridge_lines_carry_a_clock_time():
+    """Spec 7.1's sample live-log line starts with a time, and the persisted run log
+    already has one. Without this the GUI pane was the only surface without it."""
+    import re
+    seen = []
+    handler = worker.install_log_bridge(seen.append)
+    try:
+        logging.getLogger("incident_scraper").info("[1/1] #7 Backup job failure -> new")
+    finally:
+        logging.getLogger("incident_scraper").removeHandler(handler)
+    assert seen, "nothing was bridged"
+    assert re.match(r"^\d{2}:\d{2}:\d{2} INFO ", seen[-1]), seen[-1]
+    # the outcome marker must survive the new prefix - it drives the log colouring
+    from incident_scraper.gui.main_window import _colour_for
+    assert _colour_for(seen[-1]) == "#1f7a4d"
+
 def test_worker_report_only_skips_scrape(monkeypatch, tmp_path):
     import incident_scraper.gui.worker as w
     calls = {"scrape": 0, "report": 0}
