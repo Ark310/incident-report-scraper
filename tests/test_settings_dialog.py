@@ -73,3 +73,19 @@ def test_weight_info_buttons_and_help(qapp, monkeypatch):
     dlg.info_buttons["effort.quality"].click()
     assert "Quality" in captured["title"]
     assert "resolution" in captured["text"].lower()
+
+@pytest.mark.gui
+def test_open_last_on_startup_round_trips(qapp):
+    from incident_scraper.gui.settings_dialog import SettingsDialog
+    dlg = SettingsDialog({"open_last_on_startup": True})
+    assert dlg.open_last_check.isChecked() is True
+    assert dlg.values()["open_last_on_startup"] is True
+    dlg.open_last_check.setChecked(False)
+    assert dlg.values()["open_last_on_startup"] is False
+
+@pytest.mark.gui
+def test_open_last_on_startup_defaults_off_when_absent_from_config(qapp):
+    from incident_scraper.gui.settings_dialog import SettingsDialog
+    dlg = SettingsDialog({})
+    assert dlg.open_last_check.isChecked() is False
+    assert dlg.values()["open_last_on_startup"] is False

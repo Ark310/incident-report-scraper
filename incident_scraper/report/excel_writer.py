@@ -4,10 +4,15 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from .brand import PALETTE
+from .faults import NO_DETAILS, real_faults      # shared with html_dashboard (Task 5)
 
 _HDR_FILL = PatternFill("solid", fgColor=PALETTE["brand"].lstrip("#"))
 _HDR_FONT = Font(bold=True, color="FFFFFF")
 _TITLE_FONT = Font(bold=True, size=16, color=PALETTE["brand_deep"].lstrip("#"))
+
+_NARRATIVE = (("description", "No description recorded"),
+              ("initial_review_results", "No initial review recorded"),
+              ("resolution_immediate_actions", "No resolution recorded"))
 
 def _sheet(wb, title, headers, rows, *, autofilter=False):
     ws = wb.create_sheet(title)
@@ -24,9 +29,28 @@ def _sheet(wb, title, headers, rows, *, autofilter=False):
         ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(rows)+1}"
     return ws
 
+_NARRATIVE_COL_NAMES = ("description", "initial_review_results",
+                        "resolution_immediate_actions")
+
+
+def _wrap_columns(ws, headers, names, *, width=60) -> None:
+    """Wrap the free-text columns so paragraph-length narrative is readable.
+
+    The generic _sheet() width calculation caps at 48 chars, which clips long text to
+    one line; these columns need real wrapping instead.
+    """
+    for name in names:
+        if name not in headers:
+            continue
+        idx = headers.index(name) + 1
+        ws.column_dimensions[get_column_letter(idx)].width = width
+        for (cell,) in ws.iter_rows(min_row=2, min_col=idx, max_col=idx):
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+
 _RAW_COLS = ["incident_id", "portal_id", "title", "client_name", "status", "severity",
              "category", "discovered_by", "assigned_to", "created_date", "created_by",
-             "updated_by", "sentiment_overall", "sentiment_label"]
+             "updated_by", "sentiment_overall", "sentiment_label",
+             "description", "initial_review_results", "resolution_immediate_actions"]
 
 def write_workbook(path, context) -> None:
     wb = Workbook()
@@ -36,6 +60,7 @@ def write_workbook(path, context) -> None:
     cover = wb.create_sheet("Cover")
     cover["A1"] = "Contoso Incident Report"; cover["A1"].font = _TITLE_FONT
     meta = [("Generated", context["generated_at"]), ("Version", context["version"]),
+            ("Report scope", context.get("scope_label") or "All time"),
             ("Classification", "INTERNAL ONLY"),
             ("Client names", "pseudonymized" if context["pseudonymized"] else "as-is"),
             ("Total incidents", k["total"]), ("Open", k["open_count"]),
@@ -54,16 +79,40 @@ def write_workbook(path, context) -> None:
                          r.get("client_name"), r.get("status"), r.get("severity"),
                          r.get("category"), r.get("discovered_by"), r.get("assigned_to"),
                          r.get("created_date"), r.get("created_by"), r.get("updated_by"),
-                         s.get("overall"), s.get("label")])
-    _sheet(wb, "Raw Incidents", _RAW_COLS, raw_rows, autofilter=True)
+                         s.get("overall"), s.get("label"),
+                         r.get("description"), r.get("initial_review_results"),
+                         r.get("resolution_immediate_actions")])
+    raw_ws = _sheet(wb, "Raw Incidents", _RAW_COLS, raw_rows, autofilter=True)
+    _wrap_columns(raw_ws, _RAW_COLS, _NARRATIVE_COL_NAMES)
+
+    narrative_rows = []
+    for r in context["records"]:
+        texts = [str(r.get(field) or "").strip() for field, _ in _NARRATIVE]
+        narrative_rows.append(
+            [r.get("incident_id"), r.get("title")]
+            + [text or missing for text, (_, missing) in zip(texts, _NARRATIVE)]
+            + ["yes" if any(texts) else "no"])
+    narrative_headers = ["incident_id", "title", "description",
+                         "initial_review_results", "resolution_immediate_actions",
+                         "has_details"]
+    narrative_ws = _sheet(wb, "Narrative Details", narrative_headers,
+                          narrative_rows, autofilter=True)
+    _wrap_columns(narrative_ws, narrative_headers, _NARRATIVE_COL_NAMES)
 
     fault_rows = []
     for r in context["records"]:
-        for fd in (r.get("fault_details") or []):
+        real = real_faults(r)
+        if not real:
+            # One explicit row instead of the portal's blank placeholders, so a gap
+            # in the data reads as a stated fact rather than as an empty table.
+            fault_rows.append([r.get("incident_id"), NO_DETAILS, None, None, None, None])
+            continue
+        for fd in real:
             fault_rows.append([r.get("incident_id"), fd.get("individual"), fd.get("marked_by"),
                                fd.get("fault"), fd.get("reason"), fd.get("comment")])
     _sheet(wb, "Fault Details",
-           ["incident_id", "individual", "marked_by", "fault", "reason", "comment"], fault_rows)
+           ["incident_id", "individual", "marked_by", "fault", "reason", "comment"],
+           fault_rows, autofilter=True)
 
     lb = context["leaderboards"]
     people_rows = []
