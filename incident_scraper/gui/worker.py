@@ -31,7 +31,7 @@ def install_log_bridge(emit_callable) -> logging.Handler:
     return handler
 
 class ReportWorker(QObject):
-    progress = Signal(int, int)     # done, total
+    progress = Signal(int, int, dict)   # done, total, running stats
     message = Signal(str)
     finished = Signal(dict)         # summary + report paths
     failed = Signal(str)
@@ -60,7 +60,7 @@ class ReportWorker(QObject):
                 self.message.emit("Starting scrape…")
                 result["summary"] = asyncio.run(scrape(
                     self.output_dir, self.run_date, workers=self.workers,
-                    on_progress=lambda d, t: self.progress.emit(d, t)))
+                    on_progress=lambda d, t, st: self.progress.emit(d, t, dict(st))))
             if self.do_report:
                 self.message.emit("Building report…")
                 result["report"] = build_report(

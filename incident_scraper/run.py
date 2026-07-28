@@ -38,6 +38,7 @@ class _LiveOps:
             from .portal.async_browser import AsyncBrowser
             from .portal.tradedesk_login import tradedesk_login_once
             self._br = await AsyncBrowser(headless=True, base=self.base).open()
+            log.info("Signing in to the portal...")
             if not await tradedesk_login_once(self._br, self.user, self.pw):
                 raise RuntimeError("login failed")
 
@@ -81,11 +82,16 @@ async def scrape(output_dir, run_date, *, workers=4,
     summary = {"discovered": 0, "new": 0, "updated": 0,
                "unchanged": 0, "failed": 0, "failed_ids": []}
     try:
+        log.info("Discovering incidents (All tab)...")
         rows = await ops.discover()
         summary["discovered"] = len(rows)
+        total = summary["discovered"]
+        log.info("Discovered %d incident%s", total, "" if total == 1 else "s")
         row_by_id = {r["incident_id"]: r for r in rows}
         sem = asyncio.Semaphore(max(1, workers))
         done = 0
+        log.info("Scraping details with %d worker%s...", max(1, workers),
+                 "" if workers == 1 else "s")
 
         async def work(iid):
             async with sem:
@@ -93,27 +99,30 @@ async def scrape(output_dir, run_date, *, workers=4,
                     raw = await ops.detail(iid)
                     rec = build_incident(raw, row_by_id.get(iid))
                     if not _is_viable(rec):
-                        log.warning("incident %s: empty/partial parse — "
-                                    "skipped (not stored)", iid)
-                        return iid, None
-                    return iid, rec
+                        return iid, None, "empty/partial parse"
+                    return iid, rec, None
                 except Exception as exc:
-                    log.warning("incident %s failed: %s", iid, type(exc).__name__)
-                    return iid, None
+                    return iid, None, type(exc).__name__
+
+        def _stats():
+            return {k: summary[k] for k in ("new", "updated", "unchanged", "failed")}
 
         for coro in asyncio.as_completed([work(r["incident_id"]) for r in rows]):
-            iid, rec = await coro
+            iid, rec, err = await coro
+            done += 1
+            row_title = (row_by_id.get(iid) or {}).get("title") or ""
             if rec is None:
                 summary["failed"] += 1
                 summary["failed_ids"].append(iid)
-                done += 1
-                if on_progress:
-                    on_progress(done, summary["discovered"])
-                continue
-            summary[store.upsert(rec, run_date)] += 1
-            done += 1
+                log.warning("[%d/%d] #%s %s -> failed (%s)", done, total, iid,
+                            row_title or "(no detail returned)", err)
+            else:
+                outcome = store.upsert(rec, run_date)
+                summary[outcome] += 1
+                log.info("[%d/%d] #%s %s -> %s", done, total, iid,
+                         rec.get("title") or row_title, outcome)
             if on_progress:
-                on_progress(done, summary["discovered"])
+                on_progress(done, total, _stats())
     finally:
         store.flush()
         if own:

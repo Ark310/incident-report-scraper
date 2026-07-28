@@ -43,3 +43,11 @@ def test_worker_forwards_weights(monkeypatch):
     assert seen["weights"] == {"quality": 0.9}
     assert seen["reason_weights"] == {"X": 2.0}
     assert seen["sentiment_weights"] == {"resolution": 0.8}
+
+def test_progress_signal_carries_stats():
+    from incident_scraper.gui.worker import ReportWorker
+    w = ReportWorker(output_dir="out", do_scrape=False, do_report=False)
+    got = []
+    w.progress.connect(lambda d, t, st: got.append((d, t, st)))
+    w.progress.emit(3, 10, {"new": 1, "updated": 2, "unchanged": 0, "failed": 0})
+    assert got == [(3, 10, {"new": 1, "updated": 2, "unchanged": 0, "failed": 0})]

@@ -52,7 +52,7 @@ async def test_scrape_reports_progress(tmp_path):
                      "textareas": {}, "faults": [], "title": "t"}}
     seen = []
     await scrape(tmp_path, "2026-07-17", portal_ops=FakeOps(rows, details),
-                 on_progress=lambda done, total: seen.append((done, total)))
+                 on_progress=lambda done, total, stats: seen.append((done, total)))
     assert seen[-1] == (2, 2)          # final progress reaches total
     assert all(t == 2 for _, t in seen)
 
@@ -62,3 +62,74 @@ def test_main_returns_2_on_credentials_error(monkeypatch):
         raise RuntimeError("No portal username found; configure credentials first.")
     monkeypatch.setattr(run, "load_credentials", boom)
     assert run.main(["--output", "unused"]) == 2
+
+
+class _FakeOps:
+    """Minimal portal_ops stand-in: discovery rows in, detail dicts out."""
+
+    def __init__(self, rows, fail=()):
+        self.rows = rows
+        self.fail = set(fail)
+
+    async def discover(self):
+        return self.rows
+
+    async def detail(self, iid):
+        if iid in self.fail:
+            raise TimeoutError("nope")
+        return {"title": f"T{iid}", "fields": {},
+                "dropdowns": {"Incident Status": "Closed"},
+                "textareas": {}, "faults": []}
+
+    async def close(self):
+        pass
+
+
+def test_progress_callback_receives_running_stats(tmp_path):
+    import asyncio
+    from incident_scraper.run import scrape
+    ops = _FakeOps([{"incident_id": "1"}, {"incident_id": "2"}])
+    seen = []
+    asyncio.run(scrape(tmp_path, "2026-07-27", portal_ops=ops,
+                       on_progress=lambda d, t, st: seen.append((d, t, dict(st)))))
+    assert [s[0] for s in seen] == [1, 2]
+    assert all(s[1] == 2 for s in seen)
+    assert seen[-1][2]["new"] == 2
+    assert set(seen[-1][2]) == {"new", "updated", "unchanged", "failed"}
+
+
+def test_each_incident_logs_one_line_with_counter_and_outcome(tmp_path, caplog):
+    import asyncio
+    import logging
+    from incident_scraper.run import scrape
+    ops = _FakeOps([{"incident_id": "7", "title": "Backup job failure"}])
+    with caplog.at_level(logging.INFO, logger="incident_scraper"):
+        asyncio.run(scrape(tmp_path, "2026-07-27", portal_ops=ops))
+    lines = [r.getMessage() for r in caplog.records]
+    assert "[1/1] #7 Backup job failure -> new" in lines
+    assert any("Discovered 1 incident" in ln for ln in lines)
+
+
+def test_a_failed_incident_logs_one_line_naming_the_error(tmp_path, caplog):
+    import asyncio
+    import logging
+    from incident_scraper.run import scrape
+    ops = _FakeOps([{"incident_id": "9", "title": "Login timeout"}], fail={"9"})
+    with caplog.at_level(logging.INFO, logger="incident_scraper"):
+        summary = asyncio.run(scrape(tmp_path, "2026-07-27", portal_ops=ops))
+    assert summary["failed"] == 1
+    assert any("[1/1] #9 Login timeout -> failed (TimeoutError)" in r.getMessage()
+               for r in caplog.records)
+
+
+def test_exactly_one_line_is_logged_per_incident(tmp_path, caplog):
+    import asyncio
+    import logging
+    import re
+    from incident_scraper.run import scrape
+    ops = _FakeOps([{"incident_id": str(i)} for i in range(1, 6)], fail={"3"})
+    with caplog.at_level(logging.INFO, logger="incident_scraper"):
+        asyncio.run(scrape(tmp_path, "2026-07-27", portal_ops=ops))
+    counted = [r.getMessage() for r in caplog.records
+               if re.match(r"^\[\d+/5\] #", r.getMessage())]
+    assert len(counted) == 5

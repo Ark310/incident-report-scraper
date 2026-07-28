@@ -95,10 +95,12 @@ async def discover_all(page, base: str) -> list[dict]:
     target = await _all_total(page)            # authoritative total from the All tab
     seen: dict[str, dict] = {}
     stagnant = 0
-    for _ in range(60):                         # hard safety cap on page count
+    for page_no in range(1, 61):                # hard safety cap on page count
         before = len(seen)
         for r in await extract_list_rows(page):
             seen[r["incident_id"]] = r
+        log.info("  list page %d: %d incidents collected%s", page_no, len(seen),
+                 f" of {target}" if target else "")
         if target and len(seen) >= target:
             break
         stagnant = stagnant + 1 if len(seen) == before else 0
@@ -108,6 +110,6 @@ async def discover_all(page, base: str) -> list[dict]:
             break
         await page.wait_for_timeout(800)
     if target and len(seen) < target:
-        log.warning("discovery collected %d of %d incidents (All-tab total) — "
+        log.warning("discovery collected %d of %d incidents (All-tab total) - "
                     "possible incomplete crawl", len(seen), target)
     return [seen[k] for k in sorted(seen, key=int)]

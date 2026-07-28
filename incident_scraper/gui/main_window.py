@@ -128,7 +128,7 @@ class MainWindow(QMainWindow):
         self._worker.failed.connect(self._on_failed)
         self._thread.start()
 
-    def _on_progress(self, done, total):
+    def _on_progress(self, done, total, stats=None):
         self.progress.setRange(0, max(1, total))
         self.progress.setValue(done)
 
