@@ -66,6 +66,40 @@ def test_generated_at_is_stamped_when_the_report_is_built_not_at_construction(mo
     assert seen["generated_at"] is not None  # resolved at build time
     assert seen["scope"] == "2026-07"        # scope forwarding, previously uncovered
 
+def test_generated_at_is_resolved_after_the_scrape_not_at_the_top_of_run(monkeypatch, tmp_path):
+    """Stronger than the test above: that one only pins run() vs. __init__, so
+    hoisting the default to the TOP of run() still passes it. But the top of run()
+    is before the scrape, which over 344 incidents is the same defect - a report
+    stamped with when the run started, not when it was built. A fake clock that only
+    advances inside the scrape pins the resolution to after the scrape completes."""
+    import incident_scraper.gui.worker as w
+    from datetime import datetime as real_datetime
+
+    started = real_datetime(2026, 7, 27, 10, 0, 0)
+    finished = real_datetime(2026, 7, 27, 10, 47, 30)   # a 47-minute scrape
+    clock = {"now": started}
+
+    class FakeDatetime:
+        @staticmethod
+        def now():
+            return clock["now"]
+
+    async def fake_scrape(*a, **k):
+        clock["now"] = finished
+        return {"new": 0, "updated": 0, "unchanged": 0, "failed": 0}
+
+    seen = {}
+    monkeypatch.setattr(w, "datetime", FakeDatetime)
+    monkeypatch.setattr(w, "scrape", fake_scrape)
+    monkeypatch.setattr(w, "build_report",
+                        lambda *a, **k: seen.update(k) or {"xlsx": "x", "html": "h", "total": 0})
+    wk = w.ReportWorker(output_dir=str(tmp_path), do_scrape=True, do_report=True)
+    wk.run()
+    assert seen.get("generated_at") == finished.isoformat(timespec="seconds"), (
+        "generated_at was resolved before the scrape finished; got "
+        f"{seen.get('generated_at')!r}, expected {finished.isoformat(timespec='seconds')!r}")
+
+
 def test_an_explicit_generated_at_still_wins(monkeypatch, tmp_path):
     import incident_scraper.gui.worker as w
     seen = {}
