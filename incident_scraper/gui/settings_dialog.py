@@ -97,6 +97,8 @@ class SettingsDialog(QDialog):
         self.workers_spin.setValue(int(cfg.get("workers") or 4))
         self.pseudo_check = QCheckBox("Pseudonymize client names in outputs")
         self.pseudo_check.setChecked(bool(cfg.get("pseudonymize")))
+        self.open_last_check = QCheckBox("Open last report on startup")
+        self.open_last_check.setChecked(bool(cfg.get("open_last_on_startup")))
 
         form.addRow("Portal URL", self.url_edit)
         form.addRow("Username", self.user_edit)
@@ -104,6 +106,7 @@ class SettingsDialog(QDialog):
         form.addRow("Output folder", out_row)
         form.addRow("Workers", self.workers_spin)
         form.addRow("", self.pseudo_check)
+        form.addRow("", self.open_last_check)
 
         def _spin(val):
             s = QDoubleSpinBox(); s.setRange(0.0, 1.0); s.setSingleStep(0.05)
@@ -201,6 +204,7 @@ class SettingsDialog(QDialog):
             "output_dir": self.out_edit.text().strip() or "output",
             "workers": self.workers_spin.value(),
             "pseudonymize": self.pseudo_check.isChecked(),
+            "open_last_on_startup": self.open_last_check.isChecked(),
             "effort_weights": {k: s.value() for k, s in self.effort_spins.items()},
             "sentiment_weights": {k: s.value() for k, s in self.sentiment_spins.items()},
             "reason_weights": self._reason_weights(),

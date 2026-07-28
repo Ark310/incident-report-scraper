@@ -31,3 +31,15 @@ def test_weight_defaults_present(tmp_path):
     assert cfg["reason_weights"] == {"Negligence": 3.0}
     assert cfg["sentiment_weights"] == {"description": 0.25, "initial_review": 0.20,
                                         "resolution": 0.45, "comments": 0.10}
+
+def test_new_v110_defaults(tmp_path):
+    from incident_scraper import appconfig
+    cfg = appconfig.load(path=tmp_path / "nope.json")
+    assert cfg["open_last_on_startup"] is False
+    assert cfg["window_geometry"] is None
+
+def test_open_last_on_startup_round_trips_through_save(tmp_path):
+    from incident_scraper import appconfig
+    p = tmp_path / "cfg.json"
+    appconfig.save({"open_last_on_startup": True}, path=p)
+    assert appconfig.load(path=p)["open_last_on_startup"] is True

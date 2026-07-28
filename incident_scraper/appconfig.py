@@ -13,6 +13,8 @@ _DEFAULTS = {
     "reason_weights": {"Negligence": 3.0},
     "sentiment_weights": {"description": 0.25, "initial_review": 0.20,
                           "resolution": 0.45, "comments": 0.10},
+    "open_last_on_startup": False,
+    "window_geometry": None,
 }
 _SECRET_KEYS = {"password", "pass", "secret"}
 
