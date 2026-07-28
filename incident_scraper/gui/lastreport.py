@@ -17,7 +17,14 @@ from ..report.brand import friendly_stamp
 
 
 def read_last_report(output_dir) -> dict | None:
-    out = Path(output_dir)
+    # Resolve to an ABSOLUTE path immediately. The GUI hands these straight to
+    # os.startfile, which resolves a relative path against the process's current
+    # working directory — and for a packaged exe launched from a desktop shortcut
+    # (no "Start in" folder) that CWD is not where output_dir is anchored. The
+    # owner's real config uses a relative "output", so returning it unresolved
+    # would make Open silently point at nothing: the very "report doesn't open"
+    # complaint this module exists to fix, one layer later.
+    out = Path(output_dir).resolve()
     html, xlsx = out / "report.html", out / "incidents.xlsx"
     if not html.exists() and not xlsx.exists():
         return None

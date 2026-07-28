@@ -82,3 +82,17 @@ def test_reports_only_the_files_that_exist(tmp_path):
 
 def test_tolerates_a_missing_output_directory(tmp_path):
     assert read_last_report(tmp_path / "nope") is None
+
+
+def test_returned_paths_are_absolute(tmp_path, monkeypatch):
+    """The GUI passes these to os.startfile, which resolves relative paths against
+    the process CWD - wrong for a packaged exe launched from a shortcut. Pin absolute."""
+    import os
+    from pathlib import Path
+    _report_files(tmp_path)
+    monkeypatch.chdir(tmp_path)               # make a relative arg meaningful
+    info = read_last_report(".")              # deliberately relative
+    assert Path(info["html"]).is_absolute(), info["html"]
+    assert Path(info["xlsx"]).is_absolute(), info["xlsx"]
+    assert Path(info["dir"]).is_absolute(), info["dir"]
+    assert os.path.exists(info["html"])       # and it actually points at the file
