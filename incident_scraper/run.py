@@ -143,6 +143,8 @@ def main(argv=None) -> int:
     ap.add_argument("--max-failure-rate", type=float, default=0.5,
                     help="return non-zero if failed/discovered exceeds this")
     args = ap.parse_args(argv)
+    from . import runlog
+    file_handler = runlog.open_run_log(args.output, stamp=runlog.stamp_now())
     try:
         summary = asyncio.run(scrape(
             args.output, args.run_date, workers=args.workers,
@@ -150,6 +152,8 @@ def main(argv=None) -> int:
     except RuntimeError as exc:
         print(f"Error: {exc}")
         return 2
+    finally:
+        runlog.close_run_log(file_handler)
     print(f"Discovered {summary['discovered']} | new {summary['new']} | "
           f"updated {summary['updated']} | unchanged {summary['unchanged']} | "
           f"failed {summary['failed']}")
