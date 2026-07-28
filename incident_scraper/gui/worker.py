@@ -45,7 +45,13 @@ class ReportWorker(QObject):
         import incident_scraper
         self.output_dir = output_dir
         self.run_date = run_date or date.today().isoformat()
-        self.generated_at = generated_at or datetime.now().isoformat(timespec="seconds")
+        # Store as given (possibly None) and resolve the default in run(), NOT here.
+        # __init__ happens when the user clicks Run; run() finishes after the scrape,
+        # which can take many minutes over 344 incidents. Defaulting here would stamp
+        # the report with "when Run was clicked" rather than "when the report was
+        # built", and would disagree with report_build.main(), which resolves the
+        # default immediately before calling build_report.
+        self.generated_at = generated_at
         self.workers = workers
         self.do_report = do_report
         self.do_scrape = do_scrape
@@ -69,8 +75,14 @@ class ReportWorker(QObject):
                     on_progress=lambda d, t, st: self.progress.emit(d, t, dict(st))))
             if self.do_report:
                 self.message.emit("Building report...")
+                # Resolve the timestamp HERE, not in __init__: the scrape above may
+                # have taken minutes, and the report should be stamped with when it
+                # was built. Matches report_build.main()'s behaviour. An explicitly
+                # supplied generated_at still wins, which is what tests rely on.
+                generated_at = (self.generated_at
+                                or datetime.now().isoformat(timespec="seconds"))
                 result["report"] = build_report(
-                    self.output_dir, generated_at=self.generated_at,
+                    self.output_dir, generated_at=generated_at,
                     version=self.version, pseudonymize=self.pseudonymize,
                     weights=self.weights, reason_weights=self.reason_weights,
                     sentiment_weights=self.sentiment_weights, scope=self.scope)

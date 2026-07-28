@@ -56,12 +56,12 @@ async def test_scrape_reports_progress(tmp_path):
     assert seen[-1] == (2, 2)          # final progress reaches total
     assert all(t == 2 for _, t in seen)
 
-def test_main_returns_2_on_credentials_error(monkeypatch):
+def test_main_returns_2_on_credentials_error(monkeypatch, tmp_path):
     import incident_scraper.run as run
     def boom(*_a, **_k):
         raise RuntimeError("No portal username found; configure credentials first.")
     monkeypatch.setattr(run, "load_credentials", boom)
-    assert run.main(["--output", "unused"]) == 2
+    assert run.main(["--output", str(tmp_path)]) == 2
 
 
 class _FakeOps:
