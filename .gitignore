@@ -1,12 +1,21 @@
-# Outputs & runtime state (may contain internal/customer data — never commit)
+# Outputs & runtime state (contain internal/customer data - never commit)
 output/
 **/state/
+!tests/fixtures/mini_store/state/
+incidents.xlsx
+report.html
+last_report.json
 client_key.json
+*.xlsx
+*.csv
 
-# Secrets never belong in git
+# Secrets / local config never belong in git
+.env
+.env.*
 *.pem
 *.key
-.env
+incident_settings.json
+ticket_settings.json
 
 # Python
 venv/
@@ -15,14 +24,14 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Build artifacts
+# Build artifacts (PyInstaller)
 build/
 build_*/
 dist/
 
-# Playwright / tooling logs
-.playwright-mcp/
+# Logs / tooling scratch
 *.log
-
-# Superpowers SDD scratch (progress ledger, diffs)
+logs/
+.playwright-mcp/
 .superpowers/
+.claude/
