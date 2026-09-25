@@ -11,6 +11,10 @@ A Windows desktop tool that scrapes every incident report from a web support por
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Built with Claude Code](https://img.shields.io/badge/Built%20with-Claude%20Code-D97757?logo=anthropic&logoColor=white)
 
+<!-- showcase:banner:start -->
+> 🧭 Part of **Abdul Raqeeb Khatri's portfolio**: [📂 Hub](https://github.com/Ark310/portfolio) · [🌐 Site](https://ark310.github.io) · [💼 Experience](https://github.com/Ark310/experience)
+<!-- showcase:banner:end -->
+
 ## Overview
 
 The support team logs quality incidents (policy breaches, QA issues, missed follow-ups) in an internal
@@ -28,6 +32,20 @@ an incremental store that detects genuine field changes between runs. From that 
    charts, leaderboards, backlog, per-incident drill-down) that can be emailed or dropped on a share.
 
 All analysis runs **fully offline**: no incident text ever leaves the machine.
+
+<!-- showcase:why-impact:start -->
+## 💡 Why I Built It
+
+The portal listed quality incidents but couldn't answer what a team lead actually asks: which categories keep coming back, who is marked at fault, and how big and old the open backlog is.
+
+## 📈 Impact
+
+- One click turns about 340 incidents into trends, leaderboards, backlog age and sentiment.
+- An incremental store detects genuine field changes between runs, giving the team a living record instead of snapshots.
+- All analysis runs fully offline, so no incident text leaves the machine, and a self-contained HTML report can be emailed as-is.
+
+`~340 incidents` · `204 tests` · `12 days to v1.1`
+<!-- showcase:why-impact:end -->
 
 ## Features
 
@@ -189,6 +207,14 @@ The owner made the product calls (which leaderboards, offline-only analysis, cli
 ## License
 
 [MIT](LICENSE) © 2026 Abdul Raqeeb Khatri
+
+<!-- showcase:footer:start -->
+---
+
+<p align="center"><a href="https://github.com/Ark310/portfolio">← Back to the portfolio hub</a> · <a href="https://ark310.github.io">Interactive site</a> · <a href="https://github.com/Ark310/experience">Experience</a></p>
+
+**Related projects:** [Report Downloader](https://github.com/Ark310/report-downloader) · [Portal Account De-Activator](https://github.com/Ark310/portal-account-deactivator) · [Mailing List Builder](https://github.com/Ark310/mailing-list-builder)
+<!-- showcase:footer:end -->
 
 ## Author
 
