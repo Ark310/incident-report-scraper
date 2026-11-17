@@ -15,6 +15,8 @@ A Windows desktop tool that scrapes every incident report from a web support por
 > 🧭 Part of **Abdul Raqeeb Khatri's portfolio**: [📂 Hub](https://github.com/Ark310/portfolio) · [🌐 Site](https://ark310.github.io) · [💼 Experience](https://github.com/Ark310/experience)
 <!-- showcase:banner:end -->
 
+> 🧩 Now also part of [reporting-tools-suite](https://github.com/Ark310/reporting-tools-suite), the unified desktop app.
+
 ## Overview
 
 The support team logs quality incidents (policy breaches, QA issues, missed follow-ups) in an internal
